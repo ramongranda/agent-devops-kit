@@ -100,8 +100,11 @@ impl Connection {
         let response = req.send().await.map_err(|_| "connection or TLS failed")?;
         match response.status().as_u16() {
             200 => (),
-            401 | 403 => return Err("access denied, check permissions or SSO"),
-            429 => return Err("rate limited"),
+            401 => return Err("401 access denied, check credentials or SSO"),
+            403 => return Err("403 access denied, check permissions, SSO or rate limits"),
+            404 => return Err("404 check resource, visibility and base path"),
+            300..=399 => return Err("redirect blocked, check base path or SSO"),
+            429 => return Err("429 rate limited"),
             _ => return Err("unexpected API status, check host and base path"),
         }
         Self::decode(response).await
@@ -118,7 +121,7 @@ impl Connection {
         serde_json::from_slice(&data).map_err(|_| "expected JSON, check SSO")
     }
 
-    async fn verify(&self, service: &str, token: &str) -> Result<()> {
+    pub async fn verify(&self, service: &str, token: &str) -> Result<()> {
         let path = match service {
             "jenkins" => "whoAmI/api/json",
             "jira" => "rest/api/2/myself",
@@ -132,7 +135,7 @@ impl Connection {
             "jenkins" => v["authenticated"] == true && v["name"] == self.user,
             "jira" => v["name"].as_str().is_some_and(|s| !s.is_empty()),
             "confluence" => v["type"] == "known",
-            "github" => v["login"].is_string(),
+            "github" => v["login"].as_str().is_some_and(|s| !s.is_empty()),
             "sonar" => v["valid"] == true,
             _ => false,
         };

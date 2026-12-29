@@ -53,6 +53,25 @@ pub fn handle(mut r: Request, state: &Shared) {
     let body = || serde_json::from_slice::<Value>(&raw).unwrap();
     let mut status = 200;
     let v = match (method.as_str(), path) {
+        ("GET", "/jenkins/api/json") if url.ends_with("?tree=mode") => json!({"mode":"NORMAL"}),
+        ("GET", "/jira/rest/api/2/mypermissions") => json!({"permissions":{
+            "BROWSE_PROJECTS":{"havePermission":true},
+            "EDIT_ISSUES":{"havePermission":false},
+            "ADD_COMMENTS":{"havePermission":true}
+        }}),
+        ("GET", "/confluence/rest/api/space") if url.ends_with("?limit=1") => json!({"results":[]}),
+        ("GET", "/sonar/api/issues/search") if url.ends_with("?ps=1") => json!({"issues":[]}),
+        ("GET", "/github/user/repos") if url.ends_with("?per_page=1") => {
+            json!([{"name":"private-repository"}])
+        }
+        ("GET", "/github/repos/org/demo/actions/runs") if url.ends_with("?per_page=1") => {
+            json!({"workflow_runs":[]})
+        }
+        ("GET", "/github/repos/org/forbidden/actions/runs") => {
+            return r
+                .respond(Response::from_string("private-body").with_status_code(403))
+                .unwrap();
+        }
         ("GET", "/github/repos/org/demo/actions/runs") => {
             assert!(
                 url.contains("branch=release%2Fv1")

@@ -88,6 +88,31 @@ Responder `y` para activar cada servicio. Indicar la URL HTTPS de confianza con 
 
 Al repetir setup, pulsar Enter para reutilizar, escribir `edit` para cambiar el destino o `skip` para omitir la comprobación sin desactivar el servicio. Cuando se confirme la caducidad, ejecutar por ejemplo `agent-devops-kit renew jira`. Los identificadores son `jenkins`, `jira`, `confluence`, `github` y `sonar`. La renovación es manual. Los fallos de acceso no borran ni reemplazan tokens.
 
+## Diagnóstico
+
+Desde la versión 0.1.1, ejecutar `doctor` en la misma sesión de usuario que el cliente. El diagnóstico general revisa las entradas del instalador en Codex, Copilot CLI y OpenCode y la presencia del ejecutable. No inicia los clientes. Si se indica un servicio, se limita a ese servicio.
+
+```sh
+agent-devops-kit doctor
+agent-devops-kit doctor --json
+agent-devops-kit doctor jira
+agent-devops-kit doctor github --repo equipo/proyecto --json
+```
+
+El comando lee el llavero AMK, verifica la identidad por HTTPS y hace una consulta de lectura por servicio autenticado. Las comprobaciones de servicios se realizan en paralelo. No pide tokens, cambia credenciales ni escribe en los servicios o el almacén Markdown. Los informes omiten hosts, usuarios, credenciales y cuerpos de respuesta.
+
+| Servicio | Alcance de la comprobación |
+| --- | --- |
+| Jenkins | Lectura de la API raíz, sin consultar jobs ni logs |
+| Jira | Permisos generales de consulta, edición, comentarios y transiciones mediante [mypermissions](https://docs.atlassian.com/software/jira/docs/api/REST/9.12.0/#api/2/mypermissions). El acceso efectivo depende de la incidencia |
+| Confluence | Listado de espacios y lectura del directorio Markdown de AMK |
+| GitHub | Listado de repositorios o, con `--repo OWNER/REPO`, consulta de ejecuciones de Actions en ese repositorio |
+| SonarQube | Acceso al buscador de incidencias |
+
+Una lista vacía confirma que la consulta funciona. Los permisos sobre recursos individuales y las escrituras requieren comprobaciones independientes. En Jira, los permisos de modificación se muestran como `yes`, `no` o `unknown` y son opcionales.
+
+La salida JSON incluye `ok` y una lista `checks` con `name`, `status` y `detail`. El estado `skip` indica un cliente sin registrar o un servicio opcional sin configurar. El código de salida es 0 si las comprobaciones pasan y 1 si hay errores, falta el servicio solicitado o no hay ningún servicio configurado. Ante 401 revisar credenciales y SSO. Ante 403 revisar permisos y límites de la API. Ninguno demuestra por sí solo que el token haya caducado.
+
 ## Conexión MCP
 
 Configurar cada cliente con transporte stdio, ruta absoluta al binario instalado y sin argumentos ni tokens. La ejecución sin argumentos inicia MCP. Ejemplos de argumentos para la herramienta `devops_read`, uno por llamada.

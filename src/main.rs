@@ -2,6 +2,7 @@ mod actions;
 mod archive;
 mod config;
 mod confluence;
+mod doctor;
 mod drafts;
 mod install;
 mod jira;
@@ -211,6 +212,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("agent-devops-kit {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
+        [cmd, rest @ ..] if cmd == "doctor" => {
+            if !doctor::run(rest).await? {
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         [cmd,rest @ ..] if cmd=="install" || cmd=="unregister"=>return Ok(install::run(rest,cmd=="unregister").await?),
         [cmd,path,args @ ..] if cmd=="confluence-draft"=>{println!("{}",publish::from_file(path,args).await?);return Ok(())},
         [cmd, id] if cmd == "approve" && id.starts_with("confluence-") => {
@@ -219,7 +226,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, id] if cmd == "approve" => return Ok(jira::approve(id).await?),
         [cmd] if cmd == "setup" => return Ok(config::setup(None).await?),
         [cmd, service] if cmd == "renew" => return Ok(config::setup(Some(service)).await?),
-        _ => return Err("usage: agent-devops-kit [install | unregister | setup | renew SERVICE | approve ID | confluence-draft FILE ACTION ...]".into()),
+        _ => return Err("usage: agent-devops-kit [doctor | install | unregister | setup | renew SERVICE | approve ID | confluence-draft FILE ACTION ...]".into()),
     }
     Kit {
         tool_router: Kit::tool_router(),

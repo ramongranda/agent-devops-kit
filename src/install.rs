@@ -14,7 +14,50 @@ const NAME: &str = "agent-devops-kit";
 const CONFLICT: &str = "existing agent-devops-kit registration differs; review it manually";
 const INVALID: &str = "invalid or ambiguous client configuration";
 const USAGE: &str = "install | unregister [--dry-run] [--all | codex copilot opencode]";
-const CLIENTS: [&str; 3] = ["codex", "copilot", "opencode"];
+pub const CLIENTS: [&str; 3] = ["codex", "copilot", "opencode"];
+fn destination() -> Result<PathBuf> {
+    let dest = dirs::data_local_dir()
+        .ok_or("local application directory unavailable")?
+        .join(NAME)
+        .join("bin")
+        .join(format!("{NAME}{}", env::consts::EXE_SUFFIX));
+    if !dest.is_absolute() {
+        return Err("installation path must be absolute");
+    }
+    Ok(dest)
+}
+
+// Compare with the installer plan in memory. Never launch a command from a client file.
+pub fn registered(client: &str) -> Result<bool> {
+    let path = client_path(client, &dirs::home_dir().ok_or(INVALID)?)?;
+    let Some(bytes) = snapshot(&path)? else {
+        return Ok(false);
+    };
+    let text = std::str::from_utf8(&bytes).map_err(|_| INVALID)?;
+    let dest = destination()?;
+    let cmd = dest.to_str().ok_or(INVALID)?;
+    let planned = match client {
+        "codex" => codex(text, cmd, false)?,
+        _ => json_client(text, cmd, client == "copilot", false)?,
+    };
+    if text != planned {
+        return Ok(false);
+    }
+    let metadata = dest
+        .symlink_metadata()
+        .map_err(|_| "missing binary, run install")?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return Err("invalid binary, check install");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return Err("binary is not executable");
+        }
+    }
+    Ok(true)
+}
 
 fn home_or(var: &str, fallback: PathBuf) -> PathBuf {
     env::var_os(var)
@@ -307,14 +350,7 @@ pub async fn run(args: &[String], remove: bool) -> Result<()> {
         clients.extend(CLIENTS)
     }
     let home = dirs::home_dir().ok_or("home directory unavailable")?;
-    let dest = dirs::data_local_dir()
-        .ok_or("local application directory unavailable")?
-        .join(NAME)
-        .join("bin")
-        .join(format!("{NAME}{}", env::consts::EXE_SUFFIX));
-    if !dest.is_absolute() {
-        return Err("installation path must be absolute");
-    }
+    let dest = destination()?;
     let cmd = dest.to_str().ok_or("installation path must be UTF-8")?;
     let mut changes = Vec::new();
     if !remove {

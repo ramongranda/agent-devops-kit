@@ -110,12 +110,67 @@ fn desktop() {
     });
     thread::sleep(Duration::from_millis(500));
     setup(&endpoint, true);
+    let report = |args: &[&str], ok: bool| {
+        let out = Command::new(BIN)
+            .args(["doctor", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(if ok { 0 } else { 1 }));
+        assert!(out.stderr.is_empty());
+        let text = String::from_utf8(out.stdout).unwrap();
+        for secret in ["alice", "fixture-", "private-", &endpoint, "org/demo"] {
+            assert!(!text.contains(secret))
+        }
+        let report: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(report["ok"], ok);
+        report["checks"].as_array().unwrap().clone()
+    };
+    let checks = report(&[], true);
+    for service in SERVICES.into_iter().chain(["markdown"]) {
+        assert!(
+            checks
+                .iter()
+                .any(|c| c["name"] == service && c["status"] == "ok")
+        )
+    }
+    assert!(checks.iter().any(|c| {
+        c["detail"]
+            .as_str()
+            .unwrap()
+            .contains("edit=no comment=yes transition=unknown")
+    }));
+    assert_eq!(report(&["github", "--repo", "org/demo"], true).len(), 1);
+    assert!(
+        report(&["github", "--repo", "org/forbidden"], false)[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("permissions: 403")
+    );
+    let missing = home.join("missing");
+    assert!(
+        !Command::new(BIN)
+            .args(["doctor", "confluence"])
+            .env("AMK_VAULT", &missing)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(!missing.exists());
+    assert!(state.lock().unwrap().writes.is_empty());
     let mut bad = terminal(&["renew", "jira"]);
     password(&mut bad, "rejected");
     bad.expect("access denied").unwrap();
     bad.expect(Eof).unwrap();
     setup(&endpoint, false);
     state.lock().unwrap().denied = true;
+    assert!(
+        report(&["sonar"], false)[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("identity: 401")
+    );
     let mut denied = terminal(&["setup"]);
     for service in SERVICES {
         denied.expect("Enter=reuse").unwrap();
