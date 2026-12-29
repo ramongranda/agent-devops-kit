@@ -13,3 +13,4 @@ amk-vault = {git="https://github.com/ramongranda/agent-memory-kit", rev="0508525
 dirs = "6"
 tempfile = "3"
 fs2 = "0.4"
+regex = "1"

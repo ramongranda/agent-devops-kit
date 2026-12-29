@@ -39,6 +39,20 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != auth:
             self.send_error(401)
             return
+        if route == "job/team/job/demo/3/logText/progressiveText":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain;charset=UTF-8")
+            if self.path.endswith("?start=0"):
+                body = b"ok\n" * 10000 + b"password=hidden\nERROR compile\nfixture-jenkins\nERROR compile\n"
+                self.send_header("X-Text-Size", "41000")
+                self.send_header("X-More-Data", "true")
+            else:
+                assert self.path.endswith("?start=41000")
+                body = b"warning: retry\n"
+                self.send_header("X-Text-Size", "41020")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         body = json.dumps(routes[route]).encode()
         self.send_response(200)
         self.end_headers()
@@ -127,6 +141,19 @@ with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, t
     for i, (service, (params, expected)) in enumerate(zip(services, cases), 2):
         result = call("tools/call", dict(name="devops_read", arguments=dict(request=dict(service=service, **params))), i)
         assert expected in result and "fixture-" not in result, result
+    args = dict(job="team/demo", build=3, context=True)
+    raw = call("tools/call", dict(name="jenkins_log", arguments=args), 10)
+    assert "hidden" not in raw and "fixture-" not in raw and len(raw) < 600
+    chunk = json.loads(json.loads(raw)["result"]["content"][0]["text"])
+    assert chunk["groups"] == [dict(line=10002, text="ERROR compile", count=2,
+                                   before="[redacted]", after="[redacted]")]
+    assert chunk["more_data"] and chunk["next_start"] == 41000
+    rejected = call("tools/call", dict(name="jenkins_log", arguments=dict(args, start=5)), 12)
+    assert "unknown log offset" in rejected
+    args.update(start=chunk["next_start"], contains="WARNING")
+    raw = call("tools/call", dict(name="jenkins_log", arguments=args), 11)
+    chunk = json.loads(json.loads(raw)["result"]["content"][0]["text"])
+    assert not chunk["more_data"] and chunk["groups"][0]["text"] == "warning: retry"
     proc.stdin.close()
     assert proc.wait(timeout=5) == 0
-print("PASS: five enrollments, reuse, single rotation and five MCP reads")
+print("PASS: five enrollments, reuse, single rotation and five MCP reads and progressive Jenkins logs")

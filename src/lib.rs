@@ -12,13 +12,13 @@ pub struct Build {
     pub duration: u64,
 }
 
-pub async fn build_status(
+fn build_url(
     base: &str,
     user: &str,
     token: &str,
     job: &str,
     number: u64,
-) -> Result<Build, &'static str> {
+) -> Result<Url, &'static str> {
     let mut url = Url::parse(base).map_err(|_| "invalid URL")?;
     let test_local = cfg!(test) && url.scheme() == "http" && url.host_str() == Some("127.0.0.1");
     if (url.scheme() != "https" && !test_local)
@@ -45,11 +45,13 @@ pub async fn build_status(
             }
             path.push("job").push(part);
         }
-        path.extend([&number.to_string()[..], "api", "json"]);
+        path.push(&number.to_string());
     }
-    url.query_pairs_mut()
-        .append_pair("tree", "number,building,result,duration");
-    let mut response = Client::builder()
+    Ok(url)
+}
+
+async fn fetch(url: Url, user: &str, token: &str) -> Result<reqwest::Response, &'static str> {
+    let response = Client::builder()
         .timeout(Duration::from_secs(12))
         .redirect(Policy::none())
         .build()
@@ -65,14 +67,71 @@ pub async fn build_status(
         404 => return Err("build unavailable"),
         _ => return Err("unexpected Jenkins status"),
     }
+    Ok(response)
+}
+
+async fn bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| "read failed")? {
-        if bytes.len() + chunk.len() > 16384 {
+        if bytes.len() + chunk.len() > limit {
             return Err("response too large");
         }
         bytes.extend_from_slice(&chunk)
     }
+    Ok(bytes)
+}
+
+pub async fn build_status(
+    base: &str,
+    user: &str,
+    token: &str,
+    job: &str,
+    number: u64,
+) -> Result<Build, &'static str> {
+    let mut url = build_url(base, user, token, job, number)?;
+    url.path_segments_mut()
+        .map_err(|_| "invalid host")?
+        .extend(["api", "json"]);
+    url.query_pairs_mut()
+        .append_pair("tree", "number,building,result,duration");
+    let bytes = bounded(fetch(url, user, token).await?, 16384).await?;
     serde_json::from_slice(&bytes).map_err(|_| "invalid Jenkins response")
+}
+
+pub struct LogChunk {
+    pub text: String,
+    pub next: u64,
+    pub more: bool,
+}
+
+pub async fn progressive_log(
+    base: &str,
+    user: &str,
+    token: &str,
+    job: &str,
+    number: u64,
+    start: u64,
+) -> Result<LogChunk, &'static str> {
+    let mut url = build_url(base, user, token, job, number)?;
+    url.path_segments_mut()
+        .map_err(|_| "invalid host")?
+        .extend(["logText", "progressiveText"]);
+    url.query_pairs_mut()
+        .append_pair("start", &start.to_string());
+    let response = fetch(url, user, token).await?;
+    let header = |key: &str| response.headers().get(key).and_then(|v| v.to_str().ok());
+    if header("content-type").is_none_or(|s| s.split(';').next() != Some("text/plain")) {
+        return Err("expected plain Jenkins log");
+    }
+    // Raw Jenkins offsets can differ from the length of the decoded response.
+    let next = header("x-text-size")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n >= start)
+        .ok_or("invalid Jenkins cursor")?;
+    let more = header("x-more-data").is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    let bytes = bounded(response, 8 * 1024 * 1024).await?;
+    let text = String::from_utf8(bytes).map_err(|_| "expected UTF-8 log")?;
+    Ok(LogChunk { text, next, more })
 }
 
 #[cfg(test)]

@@ -31,9 +31,25 @@ Configurar cada cliente con transporte stdio, ruta absoluta al binario instalado
 
 Devuelve estado de build, resumen de incidencia, metadatos de página, estado de ejecución o quality gate, respectivamente. Se limitan los campos y el texto. La herramienta `preview_log` solo procesa muestras sintéticas aportadas por el cliente. No enviar logs reales.
 
+## Consola de Jenkins
+
+Usar la herramienta MCP `jenkins_log` con un build concreto. Ejemplo para localizar fallos con una línea de contexto a cada lado.
+
+```json
+{"job":"team/demo","build":3,"context":true}
+```
+
+Por defecto busca error, fail, exception, fatal y panic. Para buscar otro texto, añadir `"contains":"timeout"` (literal, sin distinguir mayúsculas ASCII). La respuesta agrupa líneas repetidas e indica su frecuencia y la posición de la primera aparición dentro del fragmento. Los números de línea comienzan en 1 en cada fragmento.
+
+1. Mientras `next_skip` tenga valor, repetir la llamada con ese valor en `skip` y mantener `start` y el filtro. Cada página devuelve hasta seis grupos y vuelve a consultar Jenkins.
+2. Si `more_data` es verdadero, usar `next_start` como nuevo `start` y reiniciar `skip` en cero. Esperar antes de repetir si el desplazamiento no cambió. El proceso conserva los últimos 128 desplazamientos emitidos para builds en curso. Al reiniciar, comenzar en cero.
+3. Si `truncated` es verdadero se alcanzó el límite de 4096 grupos distintos. Acotar la búsqueda con `contains` antes de avanzar.
+
+El puente rechaza respuestas de más de 8 MiB y espera texto UTF-8. Omite líneas de más de 8192 bytes y acorta cada extracto a 240 bytes. Oculta líneas con el token configurado o indicios de secretos antes de buscar. Este filtro puede ocultar coincidencias y dejar pasar datos sensibles. Mantener el enmascarado de credenciales en Jenkins y habilitar solo builds aptos para compartir con el cliente de IA.
+
 ## Límites del prototipo
 
-El proceso local carga credenciales mediante la biblioteca AMK. Los clientes conectados pueden consultar los recursos que permitan esas cuentas mediante las operaciones expuestas. Usar solo clientes de confianza. Los datos devueltos pueden incluir texto sensible o instrucciones maliciosas. No se han validado instalaciones corporativas ni la ejecución nativa de Windows. El aislamiento del broker en otro proceso, la detección automática de caducidad, logs remotos y ediciones de Jira siguen en el [plan](PLAN.md).
+El proceso local carga credenciales mediante la biblioteca AMK. Los clientes conectados pueden consultar los recursos que permitan esas cuentas mediante las operaciones expuestas. Usar solo clientes de confianza. Los datos devueltos pueden incluir texto sensible o instrucciones maliciosas. No se han validado instalaciones corporativas ni la ejecución nativa de Windows. El aislamiento del broker en otro proceso, la detección automática de caducidad, logs de GitHub Actions y ediciones de Jira siguen en el [plan](PLAN.md).
 
 ## Validación
 
