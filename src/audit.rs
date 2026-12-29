@@ -10,7 +10,8 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::Path,
-    time::SystemTime,
+    sync::{Mutex, MutexGuard},
+    time::{Duration, Instant, SystemTime},
 };
 
 const CURRENT: &str = "audit.jsonl";
@@ -214,10 +215,15 @@ fn size(path: &Path) -> Result<u64> {
     }
 }
 
-fn open(path: &Path) -> Result<File> {
+fn open(path: &Path, append: bool) -> Result<File> {
     size(path)?;
     let mut options = OpenOptions::new();
-    options.create(true).append(true).read(true);
+    options
+        .create(true)
+        .write(true)
+        .append(append)
+        .read(true)
+        .truncate(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -226,18 +232,37 @@ fn open(path: &Path) -> Result<File> {
     options.open(path).map_err(|_| IO)
 }
 
-fn lock(dir: &Path) -> Result<File> {
-    let file = open(&dir.join("audit.lock"))?;
-    for _ in 0..50 {
+// Drop the file before admitting the next thread to the OS lock.
+struct AuditLock {
+    _file: File,
+    _local: MutexGuard<'static, ()>,
+}
+
+fn lock(dir: &Path) -> Result<AuditLock> {
+    // Threads in one MCP server should not compete for the inter-process lock.
+    static LOCAL: Mutex<()> = Mutex::new(());
+    let local = LOCAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let file = open(&dir.join("audit.lock"), false)?;
+    let start = Instant::now();
+    loop {
         match fs2::FileExt::try_lock_exclusive(&file) {
-            Ok(()) => return Ok(file),
-            Err(e) if e.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
-                std::thread::sleep(std::time::Duration::from_millis(2))
+            Ok(()) => {
+                return Ok(AuditLock {
+                    _file: file,
+                    _local: local,
+                });
+            }
+            Err(e)
+                if e.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+                    && start.elapsed() < Duration::from_secs(1) =>
+            {
+                std::thread::sleep(Duration::from_millis(5))
             }
             Err(_) => return Err(IO),
         }
     }
-    Err(IO)
 }
 
 fn append(dir: &Path, event: &Event, limit: u64) -> Result<()> {
@@ -252,7 +277,7 @@ fn append(dir: &Path, event: &Event, limit: u64) -> Result<()> {
         size(&old)?;
         fs::rename(&path, old).map_err(|_| IO)?;
     }
-    open(&path)?.write_all(&line).map_err(|_| IO)
+    open(&path, true)?.write_all(&line).map_err(|_| IO)
 }
 
 #[derive(Default)]
@@ -444,17 +469,17 @@ mod tests {
         std::thread::scope(|s| {
             for _ in 0..4 {
                 s.spawn(|| {
-                    for _ in 0..10 {
+                    for _ in 0..25 {
                         append(dir.path(), &sample(), MAX).unwrap();
                     }
                 });
             }
         });
         let f = Filter {
-            limit: 50,
+            limit: 100,
             ..Default::default()
         };
-        assert_eq!(recent(dir.path(), "dev", &f).unwrap().len(), 40);
+        assert_eq!(recent(dir.path(), "dev", &f).unwrap().len(), 100);
     }
     #[cfg(unix)]
     #[test]
