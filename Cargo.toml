@@ -1,6 +1,6 @@
 [package]
 name = "agent-devops-kit"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 
 [dependencies]
@@ -21,6 +21,7 @@ resvg = {version = "0.47", default-features = false, features = ["text","system-
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 htmd = "0.8.1"
 sha2 = "0.10"
+semver = "1"
 walkdir = "2"
 toml_edit = "0.23"
 jsonc-parser = {version = "0.35", features = ["cst", "serde_json"]}

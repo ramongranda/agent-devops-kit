@@ -11,6 +11,7 @@ mod markdown;
 mod publish;
 mod read;
 mod sonar;
+mod update;
 use rmcp::{
     ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -212,6 +213,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("agent-devops-kit {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
+        [cmd, rest @ ..] if cmd == "update" => return Ok(update::run(rest).await?),
         [cmd, rest @ ..] if cmd == "doctor" => {
             if !doctor::run(rest).await? {
                 std::process::exit(1);
@@ -226,7 +228,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, id] if cmd == "approve" => return Ok(jira::approve(id).await?),
         [cmd] if cmd == "setup" => return Ok(config::setup(None).await?),
         [cmd, service] if cmd == "renew" => return Ok(config::setup(Some(service)).await?),
-        _ => return Err("usage: agent-devops-kit [doctor | install | unregister | setup | renew SERVICE | approve ID | confluence-draft FILE ACTION ...]".into()),
+        _ => return Err("usage: agent-devops-kit [update | doctor | install | unregister | setup | renew SERVICE | approve ID | confluence-draft FILE ACTION ...]".into()),
     }
     Kit {
         tool_router: Kit::tool_router(),

@@ -62,7 +62,7 @@ HTTPS usa Rustls con los certificados del sistema.
 
 La simulación muestra las rutas y el número de archivos que cambiarían. En el asistente, responder `y` para cada cliente deseado, confirmar los cambios y aceptar la configuración de servicios con AMK. Reiniciar los clientes seleccionados. Si se omite la configuración de servicios, se puede ejecutar después con `agent-devops-kit setup`.
 
-El instalador registra el servidor local `agent-devops-kit` por usuario. Usa una copia del ejecutable en `~/.local/share/agent-devops-kit/bin` en Linux (respeta `XDG_DATA_HOME`) o `%LOCALAPPDATA%\agent-devops-kit\bin` en Windows. Para actualizar, cerrar los clientes, repetir la instalación de Cargo y volver a ejecutar `install`. La copia es común a todos los clientes. El instalador comprueba su huella SHA-256 antes de sustituirla.
+El instalador registra el servidor local `agent-devops-kit` por usuario. Usa una copia del ejecutable en `~/.local/share/agent-devops-kit/bin` en Linux (respeta `XDG_DATA_HOME`) o `%LOCALAPPDATA%\agent-devops-kit\bin` en Windows. Para actualizar el puente, consultar [Actualización](#actualización). La copia es común a todos los clientes. El instalador comprueba su huella SHA-256 antes de sustituirla.
 
 | Cliente | Archivo predeterminado | Ubicación personalizada |
 | --- | --- | --- |
@@ -87,6 +87,22 @@ Responder `y` para activar cada servicio. Indicar la URL HTTPS de confianza con 
 [AMK Vault](https://github.com/ramongranda/agent-memory-kit/tree/050852511194423f992acbfae74f4a9fa514ee0a/crates/amk-vault) captura el token sin eco. El asistente comprueba la identidad antes de guardarlo. Cada cliente local reutiliza la misma entrada con el mismo usuario del sistema y configuración. Los archivos JSON en el directorio de configuración de usuario bajo `agent-devops-kit` contienen la URL y el usuario de Jenkins. Hay un único perfil y una cuenta por servicio. Cambiar de destino conserva la entrada anterior en el llavero.
 
 Al repetir setup, pulsar Enter para reutilizar, escribir `edit` para cambiar el destino o `skip` para omitir la comprobación sin desactivar el servicio. Cuando se confirme la caducidad, ejecutar por ejemplo `agent-devops-kit renew jira`. Los identificadores son `jenkins`, `jira`, `confluence`, `github` y `sonar`. La renovación es manual. Los fallos de acceso no borran ni reemplazan tokens.
+
+## Actualización
+
+Desde la versión 0.1.2 se puede actualizar la copia del puente que comparten los clientes MCP. Cerrar los clientes antes de actualizar y volver a abrirlos al terminar. Usar la ruta que mostró `install` si el ejecutable no está en el PATH.
+
+```sh
+agent-devops-kit update --check
+agent-devops-kit update
+```
+
+- `--check` consulta la última versión estable pública sin descargar el ejecutable ni cambiar archivos. Si aún no hay instalación, compara la versión del comando en ejecución.
+- `update` requiere una instalación creada con `install`. Comprueba la huella local, descarga únicamente una versión posterior compatible con Linux x86-64 GNU o Windows x86-64 y valida el tamaño y las huellas SHA-256 de GitHub y del archivo `SHA256SUMS`. Estas comprobaciones dependen de la confianza en el repositorio de GitHub. No hay firma independiente.
+- La actualización cambia el ejecutable del puente y su archivo `.sha256`. Conserva los registros MCP, la configuración, las credenciales AMK y las páginas Markdown. Si se ejecuta desde una descarga independiente o desde Cargo, esa copia mantiene su propia versión. Consultar `--version` en la ruta instalada.
+- Si Windows mantiene bloqueado el archivo anterior, el comando indica qué archivo `.old` se puede retirar tras cerrar los procesos. Si la huella local no coincide, revisar la instalación antes de continuar.
+
+**Para pasar de 0.1.0 o 0.1.1**, descargar y verificar el binario nuevo según la sección de instalación. En una instalación ya registrada basta con ejecutar el binario descargado con `update` en lugar de repetir `install`. El comando usa GitHub público por HTTPS sin leer ni enviar los tokens corporativos. No hay consultas automáticas al iniciar MCP.
 
 ## Diagnóstico
 

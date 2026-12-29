@@ -15,7 +15,58 @@ const CONFLICT: &str = "existing agent-devops-kit registration differs; review i
 const INVALID: &str = "invalid or ambiguous client configuration";
 const USAGE: &str = "install | unregister [--dry-run] [--all | codex copilot opencode]";
 pub const CLIENTS: [&str; 3] = ["codex", "copilot", "opencode"];
-fn destination() -> Result<PathBuf> {
+
+// A running Windows executable can be renamed, but cannot be overwritten.
+// Keep the original in the same directory until the new file is in place.
+#[cfg(windows)]
+fn replace_windows(tmp: tempfile::NamedTempFile, dest: &Path) -> Result<()> {
+    let old = tempfile::Builder::new()
+        .prefix("adk-previous-")
+        .suffix(".old")
+        .tempfile_in(dest.parent().ok_or(INVALID)?)
+        .map_err(|_| "cannot reserve rollback path")?
+        .into_temp_path()
+        .keep()
+        .map_err(|_| "cannot retain rollback path")?;
+    if fs::rename(dest, &old).is_err() {
+        let _ = fs::remove_file(&old);
+        return Err("cannot move previous binary, close clients");
+    }
+    if tmp.persist_noclobber(dest).is_err() {
+        if dest.exists() || fs::rename(&old, dest).is_err() {
+            eprintln!("Previous executable saved at {}", old.display());
+            return Err("cannot restore previous binary");
+        }
+        return Err("cannot install new binary");
+    }
+    let display = old.display();
+    if fs::remove_file(&old).is_err() {
+        eprintln!("After closing running clients remove {display}");
+    }
+    Ok(())
+}
+
+pub fn managed_digest(dest: &Path) -> Result<String> {
+    let bytes = snapshot(dest)?.ok_or("run install first")?;
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    if snapshot(&dest.with_extension("sha256"))?.as_deref() != Some(hash.as_bytes()) {
+        return Err("installed binary does not match installation receipt");
+    }
+    Ok(hash)
+}
+
+pub fn upgrade(dest: &Path, expected: &str, after: Vec<u8>) -> Result<()> {
+    let before = snapshot(dest)?.ok_or("installed binary missing")?;
+    if format!("{:x}", Sha256::digest(&before)) != expected {
+        return Err("installed binary changed during update");
+    }
+    let mut changes = vec![];
+    plan_replacement(dest, Some(before), after, &mut changes)?;
+    // Replace the receipt first, so the final operation commits the executable.
+    changes.reverse();
+    commit(&changes)
+}
+pub fn destination() -> Result<PathBuf> {
     let dest = dirs::data_local_dir()
         .ok_or("local application directory unavailable")?
         .join(NAME)
@@ -241,6 +292,10 @@ impl Change {
                 return Err("destination changed during installation");
             }
             if expected.is_some() {
+                #[cfg(windows)]
+                if self.executable {
+                    return replace_windows(tmp, &self.path);
+                }
                 tmp.persist(&self.path)
                     .map_err(|_| "cannot replace destination; close running clients")?;
             } else {
@@ -283,6 +338,15 @@ fn binary_plan(dest: &Path, changes: &mut Vec<Change>) -> Result<()> {
     }
     let before = snapshot(dest)?;
     let after = fs::read(source).map_err(|_| "cannot read executable")?;
+    plan_replacement(dest, before, after, changes)
+}
+
+fn plan_replacement(
+    dest: &Path,
+    before: Option<Vec<u8>>,
+    after: Vec<u8>,
+    changes: &mut Vec<Change>,
+) -> Result<()> {
     if before.as_ref() == Some(&after) {
         return Ok(());
     }
