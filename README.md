@@ -8,8 +8,31 @@ Con Rust estable y Cargo, ejecutar desde una terminal privada en la raíz del pr
 
 ```sh
 cargo install --locked --path .
-agent-devops-kit setup
+agent-devops-kit install --dry-run
+agent-devops-kit install
 ```
+
+La simulación muestra las rutas y el número de archivos que cambiarían. En el asistente, responder `y` para cada cliente deseado, confirmar los cambios y aceptar la configuración de servicios con AMK. Reiniciar los clientes seleccionados. Si se omite la configuración de servicios, se puede ejecutar después con `agent-devops-kit setup`.
+
+El instalador registra el servidor local `agent-devops-kit` por usuario. Usa una copia del ejecutable en `~/.local/share/agent-devops-kit/bin` en Linux (respeta `XDG_DATA_HOME`) o `%LOCALAPPDATA%\agent-devops-kit\bin` en Windows. Para actualizar, cerrar los clientes, repetir la instalación de Cargo y volver a ejecutar `install`. La copia es común a todos los clientes. El instalador comprueba su huella SHA-256 antes de sustituirla.
+
+| Cliente | Archivo predeterminado | Ubicación personalizada |
+| --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/mcp/) | `~/.codex/config.toml` | `CODEX_HOME` |
+| [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) | `~/.copilot/mcp-config.json` | `COPILOT_HOME` |
+| [OpenCode](https://opencode.ai/docs/mcp-servers/) | `~/.config/opencode/opencode.json` o el `.jsonc` existente | `XDG_CONFIG_HOME` o archivo `OPENCODE_CONFIG` |
+
+Usar rutas absolutas. Si existen los dos archivos de OpenCode, seleccionar uno con `OPENCODE_CONFIG`. Se conservan las entradas de otros servidores. Si ya hay una entrada distinta con el mismo nombre, se interrumpe la operación antes de escribir. Los tokens quedan en AMK.
+
+Para automatizar el registro, elegir una de estas órdenes. Con clientes explícitos o `--all` se aplican los cambios sin pedir confirmación ni abrir el asistente de credenciales. Se puede añadir `--dry-run` a cualquiera. `unregister` retira el registro y conserva el ejecutable, las credenciales y las páginas locales.
+
+```sh
+agent-devops-kit install --all
+agent-devops-kit install codex opencode
+agent-devops-kit unregister copilot
+```
+
+### Servicios y credenciales
 
 Responder `y` para activar cada servicio. Indicar la URL HTTPS de confianza con su ruta de instalación, por ejemplo `https://intranet.example.org/jira`. Para GitHub usar la base de la API, como `https://api.github.com` o `https://git.example.org/api/v3`. Jenkins pide el identificador de usuario y el API token. Los demás usan tokens Bearer. Utilizar cuentas de mínimo privilegio. La comprobación de identidad no garantiza acceso a todos los recursos.
 
