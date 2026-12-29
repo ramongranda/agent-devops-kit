@@ -225,7 +225,7 @@ Desde 0.5.0, `devops_read` y `confluence_page` admiten dos argumentos opcionales
 
 **Confluence.** El puente comprueba en cada lectura el acceso, la versión, el espacio y los antecesores. Si la versión coincide, puede reutilizar el cuerpo de la página durante 60 segundos por defecto. Esto evita descargar de nuevo el HTML al leer varias secciones. Una versión nueva exige descargar la página completa. Un fallo de validación interrumpe la lectura. La ruta y la copia Markdown en AMK se comprueban también al reutilizar contenido. Las macros dinámicas pueden cambiar sin incrementar la versión, por lo que conviene usar cero para volver a renderizarlas. Para leer una sección, `version` sigue siendo obligatorio.
 
-La caché de cada proceso MCP admite hasta 32 entradas y 4 MiB de datos serializados. La clave interna distingue perfil, servicio, servidor, usuario, credencial y recurso. Las respuestas temporales se guardan en memoria. El archivo Markdown de AMK y su historial mantienen su funcionamiento habitual. Búsquedas, logs, diagnósticos, borradores y aprobaciones consultan siempre sus fuentes habituales.
+La caché de cada proceso MCP admite hasta 32 entradas y 4 MiB de datos serializados. La clave interna distingue perfil, servicio, servidor, usuario, credencial y recurso. Las respuestas temporales se guardan en memoria. El archivo Markdown de AMK y su historial mantienen su funcionamiento habitual. Búsquedas, diagnósticos, borradores y aprobaciones consultan siempre sus fuentes habituales.
 
 ## Confluence Server y Data Center
 
@@ -387,7 +387,7 @@ Configurar `github` con acceso de lectura a Actions en los repositorios necesari
    {"owner":"org","repo":"demo","job":22,"step":2,"context":true}
    ```
 
-Las listas usan páginas de diez registros. Continuar con `page` igual a `next_page`, incluso si el filtro de fallos dejó vacía la página actual. Los logs usan los filtros y límites de Jenkins, incluidos `contains`, `context` y `skip`. La agrupación ignora marcas de tiempo UTC al comienzo de las líneas. Cada consulta descarga de nuevo el texto solicitado, con un límite de 8 MiB. El filtrado de secretos es parcial.
+Las listas usan páginas de diez registros. Continuar con `page` igual a `next_page`, incluso si el filtro de fallos dejó vacía la página actual. Los logs usan los filtros y límites de Jenkins, incluidos `contains`, `context` y `skip`. La agrupación ignora marcas de tiempo UTC al comienzo de las líneas. Se admiten descargas de hasta 8 MiB. El filtrado de secretos es parcial.
 
 El puente admite una única redirección HTTPS para descargar el archivo firmado. La segunda solicitud no envía el token, cookies ni la cabecera Referer. Se acepta el origen de la API. Para `api.github.com` también se aceptan subdominios de `blob.core.windows.net` y `actions.githubusercontent.com` por el puerto estándar. Si GitHub Enterprise usa otro almacenamiento, configurar `ADK_ACTIONS_LOG_ORIGINS` en el entorno del servidor MCP con los orígenes HTTPS de confianza separados por comas, por ejemplo `https://files.example.org,https://logs.example.org:8443`. No incluir rutas, credenciales ni enlaces firmados.
 
@@ -401,13 +401,21 @@ Usar la herramienta MCP `jenkins_log` con un build concreto. Ejemplo para locali
 
 Por defecto busca error, fail, exception, fatal y panic. Para buscar otro texto, añadir `"contains":"timeout"` (literal, sin distinguir mayúsculas ASCII). La respuesta agrupa líneas repetidas e indica su frecuencia y la posición de la primera aparición dentro del fragmento. Los números de línea comienzan en 1 en cada fragmento.
 
-1. Mientras `next_skip` tenga valor, repetir la llamada con ese valor en `skip` y mantener `start` y el filtro. Cada página devuelve hasta seis grupos y vuelve a consultar Jenkins.
+1. Mientras `next_skip` tenga valor, repetir la llamada con ese valor en `skip` y mantener `start` y el filtro. Cada página devuelve hasta seis grupos por fragmento.
 2. Si `more_data` es verdadero, usar `next_start` como nuevo `start` y reiniciar `skip` en cero. Esperar antes de repetir si el desplazamiento no cambió. El proceso conserva los últimos 128 desplazamientos emitidos para builds en curso. Al reiniciar, comenzar en cero.
 3. Si `truncated` es verdadero se alcanzó el límite de 4096 grupos distintos. Acotar la búsqueda con `contains` antes de avanzar.
 
 En Jenkins y GitHub Actions, `redacted_lines` cuenta las líneas ocultas por posibles secretos y `oversized_lines` las descartadas por longitud. Solo aparecen cuando superan cero. Se refieren al fragmento analizado y se repiten al paginar con `skip`. No sumarlos entre páginas del mismo fragmento. Los marcadores de omisión se conservan en el contexto y se excluyen de la búsqueda.
 
 El puente rechaza respuestas de más de 8 MiB y espera texto UTF-8. Omite líneas de más de 8192 bytes y acorta cada extracto a 240 bytes. Oculta líneas con el token configurado o indicios de secretos antes de buscar. Este filtro puede ocultar coincidencias y dejar pasar datos sensibles. Mantener el enmascarado de credenciales en Jenkins y habilitar solo builds aptos para compartir con el cliente de IA.
+
+### Paginación de logs en memoria
+
+`jenkins_log` y `github_log` consultan el servidor al empezar (`skip: 0`). Para continuar, enviar el valor de `next_skip` en `skip` manteniendo el recurso, el filtro y `context`. El puente reutiliza los grupos filtrados hasta 30 segundos por defecto. En Jenkins, empezar cada fragmento nuevo con `start` igual al último `next_start` y `skip: 0` para recoger las líneas nuevas.
+
+- `max_age_seconds` acepta de 0 a 60 y se aplica en cada llamada. Usar cero en todas las páginas para desactivar la caché. Si la respuesta incluye `age_seconds`, se reutilizaron datos de esa antigüedad. Los cambios de contenido o permisos en el servidor pueden tardar ese intervalo en reflejarse.
+- Cada llamada lee la credencial de AMK. La clave distingue también el fragmento de Jenkins o el job y paso de Actions, el filtro y el contexto. Al refrescar la consulta se descarta la entrada anterior, incluso si falla la descarga.
+- Solo se guardan resúmenes filtrados de varias páginas de hasta 1 MiB por entrada dentro del límite compartido de 4 MiB del proceso. El log original y las URL firmadas quedan fuera de la caché. Si la entrada caduca, se expulsa o es demasiado grande, se vuelve a descargar el fragmento. En un log que cambia se puede reiniciar con `skip: 0`.
 
 ## Límites del prototipo
 
@@ -432,10 +440,12 @@ La prueba de escritorio ejecuta [seis casos sintéticos](tests/common/budget.rs)
 
 | Servicio | Tokens del log completo | 1 grupo | 8 grupos | 19 grupos | Reducción mediana |
 |---|---:|---:|---:|---:|---:|
-| Jenkins | 16 900 | 322 | 666 | 1240 | 96,1 % |
-| GitHub Actions | 48 900 | 318 | 658 | 1224 | 98,7 % |
+| Jenkins | 16 900 | 367 | 716 | 1300 | 95,8 % |
+| GitHub Actions | 48 900 | 363 | 708 | 1284 | 98,6 % |
 
-Resultados locales de v0.6.0 con `o200k_base` mediante `tiktoken-rs`, dependencia exclusiva de pruebas en Linux. Se compara el texto completo con la suma del esquema de la herramienta utilizada una vez, los parámetros de cada llamada y sus resultados MCP serializados en JSON con contexto. Se recorren todas las páginas (1, 2 y 4 llamadas). GitHub Actions incluye marcas de tiempo en el original. Se excluyen el envoltorio JSON-RPC, las demás herramientas y la conversación. La reducción depende del contenido y del tokenizador. Cada página vuelve a descargar el log. La tabla mide contexto, sin estimar tráfico de red ni facturación.
+Resultados locales de v0.7.0 con `o200k_base` mediante `tiktoken-rs`, dependencia exclusiva de pruebas en Linux. Se compara el texto completo con la suma del esquema de la herramienta utilizada una vez, los parámetros de cada llamada y sus resultados MCP serializados en JSON con contexto. Se recorren todas las páginas (1, 2 y 4 llamadas). GitHub Actions incluye marcas de tiempo en el original. Se excluyen el envoltorio JSON-RPC, las demás herramientas y la conversación. La reducción depende del contenido y del tokenizador. La tabla mide contexto y no estima facturación.
+
+La prueba también compara los resultados con la caché desactivada. Con 19 grupos, las cuatro páginas requieren una sola descarga por servicio. Se evitan 222 393 bytes de cuerpo HTTP en Jenkins y 378 393 en Actions (75 % en ambos casos). Se excluyen cabeceras y TLS. Los tiempos locales se imprimen como referencia.
 
 ## Publicar una versión
 

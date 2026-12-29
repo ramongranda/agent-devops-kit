@@ -5,6 +5,10 @@ use tiny_http::{Header, Request, Response};
 pub struct State {
     pub renewed: bool,
     pub sample: String,
+    pub downloads: usize,
+    pub rotated: bool,
+    pub live: bool,
+    pub refuse_log: bool,
     pub jira_reads: usize,
     pub page_bodies: usize,
     pub page_checks: usize,
@@ -20,6 +24,10 @@ pub fn new() -> Shared {
     Arc::new(Mutex::new(State {
         renewed: false,
         sample: String::new(),
+        downloads: 0,
+        rotated: false,
+        live: false,
+        refuse_log: false,
         jira_reads: 0,
         page_bodies: 0,
         page_checks: 0,
@@ -46,6 +54,7 @@ pub fn handle(mut r: Request, state: &Shared) {
     let service = path.split('/').nth(1).unwrap();
     let auth = match service {
         "jenkins" => "Basic YWxpY2U6Zml4dHVyZS1qZW5raW5z".into(),
+        "github" if s.rotated => "Bearer fixture-rotated".into(),
         "jira" if s.renewed => "Bearer fixture-renewed".into(),
         _ => format!("Bearer fixture-{service}"),
     };
@@ -64,9 +73,38 @@ pub fn handle(mut r: Request, state: &Shared) {
     let mut status = 200;
     let v = match (method.as_str(), path) {
         ("GET", "/github/repos/org/demo/actions/jobs/99/logs") => {
+            s.downloads += 1;
+            if s.refuse_log {
+                return r.respond(Response::empty(403)).unwrap();
+            }
             return r.respond(Response::from_string(s.sample.clone())).unwrap();
         }
         ("GET", "/jenkins/job/demo/99/logText/progressiveText") => {
+            s.downloads += 1;
+            if s.refuse_log {
+                return r.respond(Response::empty(403)).unwrap();
+            }
+            if s.live {
+                let size = s.sample.len().to_string();
+                if url.ends_with("?start=0") {
+                    return r
+                        .respond(
+                            Response::from_string(s.sample.clone())
+                                .with_header(Header::from_bytes("X-Text-Size", size).unwrap())
+                                .with_header(Header::from_bytes("X-More-Data", "true").unwrap()),
+                        )
+                        .unwrap();
+                }
+                assert!(url.ends_with(&format!("?start={size}")));
+                return r
+                    .respond(
+                        Response::from_string("ERROR new").with_header(
+                            Header::from_bytes("X-Text-Size", (s.sample.len() + 9).to_string())
+                                .unwrap(),
+                        ),
+                    )
+                    .unwrap();
+            }
             return r
                 .respond(Response::from_string(s.sample.clone()).with_header(
                     Header::from_bytes("X-Text-Size", s.sample.len().to_string()).unwrap(),

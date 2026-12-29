@@ -1,3 +1,4 @@
+use crate::cache::Slot;
 use crate::config::{Connection, Result};
 use regex::Regex;
 use rmcp::schemars;
@@ -6,6 +7,8 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{LazyLock, Mutex},
 };
+
+const PAGE: usize = 6;
 
 // Accept only raw offsets issued by Jenkins for this build in this MCP process.
 // Arbitrary mid-line offsets could bypass whole-line secret filtering.
@@ -31,6 +34,8 @@ pub struct Filter {
     /// Number of distinct matches to skip in this chunk.
     #[serde(default)]
     skip: usize,
+    /// Reuse filtered groups on subsequent pages for 0-60 seconds (default 30). Zero disables caching.
+    max_age_seconds: Option<u64>,
     /// Include the preceding and following line for each first occurrence.
     #[serde(default)]
     context: bool,
@@ -69,6 +74,9 @@ fn excerpt(plain: &str) -> String {
 
 impl Filter {
     pub fn validate(&self) -> Result<()> {
+        if self.max_age_seconds.is_some_and(|n| n > 60) {
+            return Err("max_age_seconds must be 0..60");
+        }
         if self
             .contains
             .as_ref()
@@ -96,6 +104,15 @@ impl Search {
             return Err("unknown log offset, restart at zero");
         }
         let token = tokio::task::block_in_place(|| c.token("jenkins"))?;
+        let slot = self.options.slot(
+            &c,
+            "jenkins",
+            &token,
+            json!([self.job, self.build, self.start]),
+        );
+        if let Some(page) = self.options.cached(&slot) {
+            return Ok(page);
+        }
         let chunk = agent_devops_kit::progressive_log(
             &c.base, &c.user, &token, &self.job, self.build, self.start,
         )
@@ -111,10 +128,46 @@ impl Search {
         result["start"] = json!(self.start);
         result["next_start"] = json!(chunk.next);
         result["more_data"] = json!(chunk.more);
-        Ok(result.to_string())
+        Ok(self.options.finish(&slot, result, &token))
     }
 }
 impl Filter {
+    pub fn slot(&self, c: &Connection, service: &str, token: &str, resource: Value) -> Slot {
+        let key = json!(["log", resource, self.contains, self.context]);
+        Slot::new(c, service, token, &key.to_string())
+    }
+
+    pub fn cached(&self, slot: &Slot) -> Option<String> {
+        // Always invalidate before refreshing, including on an upstream error.
+        let age = if self.skip == 0 {
+            0
+        } else {
+            self.max_age_seconds.unwrap_or(30)
+        };
+        let (mut summary, seconds) = slot.get(age)?;
+        summary["age_seconds"] = json!(seconds);
+        Some(self.page(summary).to_string())
+    }
+
+    pub fn finish(&self, slot: &Slot, summary: Value, token: &str) -> String {
+        if self.max_age_seconds != Some(0)
+            && summary["groups"].as_array().is_some_and(|g| g.len() > PAGE)
+        {
+            slot.put(&summary, token);
+        }
+        self.page(summary).to_string()
+    }
+
+    fn page(&self, mut summary: Value) -> Value {
+        let groups = summary["groups"].as_array_mut().expect("grouped log");
+        let total = groups.len();
+        let start = self.skip.min(total);
+        let end = (start + PAGE).min(total);
+        groups.truncate(end);
+        groups.drain(..start);
+        summary["next_skip"] = json!((end < total).then_some(end));
+        summary
+    }
     pub fn summary(&self, text: &str, token: &str, actions: bool) -> Value {
         static TIME: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ").unwrap()
@@ -122,7 +175,7 @@ impl Filter {
         let filter = self.contains.as_ref().map(|s| s.to_ascii_lowercase());
         let mut seen = HashMap::new();
         let mut groups = Vec::<Value>::new();
-        let mut counts = [0usize; 6];
+        let mut counts = Vec::<usize>::new();
         let mut lines = text
             .lines()
             .map(|s| {
@@ -167,16 +220,16 @@ impl Filter {
                     break;
                 }
                 let index = *seen.entry(line.clone()).or_insert(id);
-                if let Some(slot) = index.checked_sub(self.skip).filter(|i| *i < 6) {
-                    counts[slot] += 1;
-                    if counts[slot] == 1 {
-                        let mut item = json!({"line":scanned,"text":excerpt(&line)});
-                        if self.context {
-                            item["before"] = json!(previous);
-                            item["after"] = json!(lines.peek().map(|(s, _)| excerpt(s)));
-                        }
-                        groups.push(item);
+                if index == groups.len() {
+                    counts.push(1);
+                    let mut item = json!({"line":scanned,"text":excerpt(&line)});
+                    if self.context {
+                        item["before"] = json!(previous);
+                        item["after"] = json!(lines.peek().map(|(s, _)| excerpt(s)));
                     }
+                    groups.push(item);
+                } else {
+                    counts[index] += 1;
                 }
             }
             previous = self.context.then(|| excerpt(&line));
@@ -184,9 +237,7 @@ impl Filter {
         for (item, count) in groups.iter_mut().zip(counts) {
             item["count"] = json!(count)
         }
-        let next = self.skip.saturating_add(groups.len());
-        let mut result = json!({"scanned":scanned,"groups":groups,"truncated":truncated,
-            "next_skip":(next<seen.len()).then_some(next)});
+        let mut result = json!({"scanned":scanned,"groups":groups,"truncated":truncated});
         if redacted > 0 {
             result["redacted_lines"] = json!(redacted);
         }
@@ -204,6 +255,7 @@ mod tests {
         Filter {
             contains: None,
             skip: 0,
+            max_age_seconds: None,
             context: true,
         }
     }
@@ -233,13 +285,25 @@ mod tests {
         );
     }
     #[test]
+    fn bounds_and_large_offsets() {
+        let mut f = search();
+        f.max_age_seconds = Some(61);
+        assert!(f.validate().is_err());
+        f.max_age_seconds = Some(60);
+        f.validate().unwrap();
+        f.skip = usize::MAX;
+        let page = f.page(f.summary("ERROR test", "dummy", false));
+        assert_eq!(page["groups"], json!([]));
+        assert!(page["next_skip"].is_null());
+    }
+    #[test]
     fn pages() {
         let text = (0..8).map(|i| format!("Warning {i}\n")).collect::<String>();
         let mut q = search();
         q.contains = Some("warn".into());
-        assert_eq!(q.summary(&text, "dummy", false)["next_skip"], 6);
+        assert_eq!(q.page(q.summary(&text, "dummy", false))["next_skip"], 6);
         q.skip = 6;
-        let v = q.summary(&text, "dummy", false);
+        let v = q.page(q.summary(&text, "dummy", false));
         assert_eq!(v["groups"][0]["line"], 7);
         assert!(v["next_skip"].is_null());
     }

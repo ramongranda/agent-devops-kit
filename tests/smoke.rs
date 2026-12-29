@@ -30,12 +30,27 @@ fn stdio() {
         (
             "github_log",
             &[
-                "owner", "repo", "job", "step", "context", "contains", "skip",
+                "owner",
+                "repo",
+                "job",
+                "step",
+                "context",
+                "contains",
+                "skip",
+                "max_age_seconds",
             ][..],
         ),
         (
             "jenkins_log",
-            &["job", "build", "start", "context", "contains", "skip"][..],
+            &[
+                "job",
+                "build",
+                "start",
+                "context",
+                "contains",
+                "skip",
+                "max_age_seconds",
+            ][..],
         ),
     ] {
         let tool = tools["tools"]

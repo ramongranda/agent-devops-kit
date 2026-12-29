@@ -263,13 +263,17 @@ impl Logs {
         let path = format!("{}/jobs/{}{suffix}/logs", self.repository.path()?, self.job);
         let (c, token) = connect()?;
         let url = Url::parse(&format!("{}/{path}", c.base)).map_err(|_| "invalid API base")?;
+        let slot = self.filter.slot(&c, "github", &token, json!(path));
+        if let Some(page) = self.filter.cached(&slot) {
+            return Ok(page);
+        }
         let text = download(url, &token).await?;
         let mut summary = self
             .filter
             .summary(text.trim_start_matches('\u{feff}'), &token, true);
         summary["job"] = json!(self.job);
         summary["step"] = json!(self.step);
-        Ok(summary.to_string())
+        Ok(self.filter.finish(&slot, summary, &token))
     }
 }
 #[cfg(test)]
