@@ -1,5 +1,6 @@
 mod actions;
 mod archive;
+mod audit;
 mod config;
 mod confluence;
 mod doctor;
@@ -18,7 +19,7 @@ use rmcp::{
     ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{ServerCapabilities, ServerInfo},
-    schemars, tool, tool_handler, tool_router,
+    schemars, tool, tool_router,
 };
 use serde_json::{Value, json};
 
@@ -197,8 +198,34 @@ impl Kit {
         summarize(&input.sample).map(|v| v.to_string())
     }
 }
-#[tool_handler]
 impl rmcp::ServerHandler for Kit {
+    async fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParam>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
+        Ok(rmcp::model::ListToolsResult {
+            tools: self.tool_router.list_all(),
+            meta: None,
+            next_cursor: None,
+        })
+    }
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParam,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+        let client = context
+            .peer
+            .peer_info()
+            .map(|p| p.client_info.name.as_str())
+            .unwrap_or("");
+        let call = audit::Call::start(client, &request);
+        let ctx = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        let result = self.tool_router.call(ctx).await;
+        call.finish(&result);
+        result
+    }
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             instructions: Some(format!(
@@ -211,6 +238,8 @@ impl rmcp::ServerHandler for Kit {
         }
     }
 }
+const USAGE: &str = "usage: agent-devops-kit [--profile NAME] [profile | audit | policy | update | doctor | install | unregister | setup | renew SERVICE | approve ID | confluence-draft FILE ACTION ...]";
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -226,22 +255,56 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     match profile::select(&args)? {
         [] => (),
-        [cmd, rest @ ..] if cmd == "policy" => return Ok(policy::run(rest)?),
+        [cmd, rest @ ..] if cmd == "audit" => return Ok(audit::run(rest)?),
+        [cmd, rest @ ..] if cmd == "policy" => {
+            let result = policy::run(rest);
+            if rest.first().is_some_and(|s| s == "set") {
+                let operation = match rest.get(1).map(String::as_str) {
+                    Some("read-only") => "policy_read_only",
+                    Some("approval") => "policy_approval",
+                    _ => "policy_set",
+                };
+                audit::cli(
+                    operation,
+                    rest.get(2).map(String::as_str).unwrap_or("local"),
+                    result,
+                )?;
+            } else {
+                result?;
+            }
+            return Ok(());
+        }
         [cmd, rest @ ..] if cmd == "doctor" => {
             if !doctor::run(rest).await? {
                 std::process::exit(1);
             }
             return Ok(());
         }
-        [cmd,rest @ ..] if cmd=="install"=>return Ok(install::run(rest,false).await?),
-        [cmd,path,args @ ..] if cmd=="confluence-draft"=>{println!("{}",publish::from_file(path,args).await?);return Ok(())},
-        [cmd, id] if cmd == "approve" && id.starts_with("confluence-") => {
-            return Ok(publish::approve(id).await?);
+        [cmd, rest @ ..] if cmd == "install" => return Ok(install::run(rest, false).await?),
+        [cmd, path, args @ ..] if cmd == "confluence-draft" => {
+            println!(
+                "{}",
+                audit::cli(
+                    "confluence_draft",
+                    "confluence",
+                    publish::from_file(path, args).await
+                )?
+            );
+            return Ok(());
         }
-        [cmd, id] if cmd == "approve" => return Ok(jira::approve(id).await?),
+        [cmd, id] if cmd == "approve" && id.starts_with("confluence-") => {
+            return Ok(audit::cli(
+                "confluence_approve",
+                "confluence",
+                publish::approve(id).await,
+            )?);
+        }
+        [cmd, id] if cmd == "approve" => {
+            return Ok(audit::cli("jira_approve", "jira", jira::approve(id).await)?);
+        }
         [cmd] if cmd == "setup" => return Ok(config::setup(None).await?),
         [cmd, service] if cmd == "renew" => return Ok(config::setup(Some(service)).await?),
-        _ => return Err("usage: agent-devops-kit [--profile NAME] [profile | policy | update | doctor | install | unregister | setup | renew SERVICE | approve ID | confluence-draft FILE ACTION ...]".into()),
+        _ => return Err(USAGE.into()),
     }
     Kit {
         tool_router: Kit::tool_router(),

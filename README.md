@@ -176,6 +176,25 @@ Una lista vacía confirma que la consulta funciona. Los permisos sobre recursos 
 
 La salida JSON incluye `profile`, la política local `policy`, `ok` y una lista `checks` con `name`, `status` y `detail`. El estado `skip` indica un cliente sin registrar o un servicio opcional sin configurar. El código de salida es 0 si las comprobaciones pasan y 1 si hay errores, falta el servicio solicitado o no hay ningún servicio configurado. Ante 401 revisar credenciales y SSO. Ante 403 revisar permisos y límites de la API. Ninguno demuestra por sí solo que el token haya caducado.
 
+## Auditoría local
+
+Desde la versión 0.4.0, el puente registra por perfil las llamadas a herramientas MCP al finalizar. También registra las operaciones de servicio desde la terminal, como configuración y renovación de credenciales, diagnósticos, cambios de política, preparación de Markdown y aprobaciones. Las consultas de auditoría se hacen desde la CLI y no generan eventos.
+
+```sh
+agent-devops-kit audit
+agent-devops-kit --profile desarrollo audit --service jira --limit 10
+agent-devops-kit audit --agent codex --json
+agent-devops-kit audit --service confluence --summary --limit 100 --json
+```
+
+Por defecto se muestran los últimos 20 eventos en orden inverso de registro. Se puede ajustar el límite entre 1 y 500. Los filtros se aplican antes del límite y `--summary` resume esa misma selección. Los servicios son `jenkins`, `jira`, `confluence`, `github`, `sonar` y `local` para operaciones locales o sin servicio reconocido.
+
+Cada evento contiene la fecha UTC, el perfil, el cliente, el servicio, la operación y el resultado. El nombre declarado por MCP se clasifica como `codex`, `copilot`, `opencode` u `other`. Es un dato declarado por el cliente, sin autenticar al usuario ni al modelo. Una propuesta del agente y una aprobación en terminal aparecen por separado. La segunda se atribuye a `cli`. El estado `uncertain` indica que se debe revisar el destino antes de reintentar una escritura. `published_archive_failed` indica que Confluence publicó la página y falló el archivado local.
+
+Para MCP se estiman los tokens de los argumentos JSON compactos y del texto devuelto, dividiendo por cuatro los bytes UTF-8 de cada parte y redondeando hacia arriba. La cifra sirve para comparar volúmenes de datos. Excluye el resto de la conversación, el protocolo y las operaciones CLI. El recuento facturado depende del modelo y del cliente.
+
+El registro omite argumentos, respuestas, mensajes de error, tokens de acceso, hosts, usuarios e identificadores de recursos. Se guarda junto a la configuración del perfil en `audit.jsonl`, con rotación a `audit.previous.jsonl` al superar 1 MiB. El proceso que ejecuta el puente puede modificar los archivos. Si falla el registro, el puente avisa por stderr y conserva el resultado original de la operación. Las operaciones interrumpidas antes de terminar pueden quedar sin registrar.
+
 ## Conexión MCP
 
 Configurar cada cliente con transporte stdio, ruta absoluta al binario instalado y sin tokens. La ejecución sin argumentos inicia MCP. Ejemplos de argumentos para la herramienta `devops_read`, uno por llamada.

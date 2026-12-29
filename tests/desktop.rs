@@ -193,6 +193,7 @@ fn desktop() {
     let mut m = Mcp::start();
     exercise(&mut m, &state);
     profiles(&mut m, &state, &endpoint);
+    audit(&endpoint);
     m.close();
     daemon.kill().unwrap();
     daemon.wait().unwrap();
@@ -636,4 +637,83 @@ fn policies(m: &mut Mcp, state: &api::Shared) {
     );
     assert_eq!(result["ok"], true);
     set(&["approval"]);
+}
+
+fn audit(endpoint: &str) {
+    let query = |args: &[&str]| {
+        let out = Command::new(BIN).args(args).output().unwrap();
+        assert!(out.status.success());
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let mut m = Mcp::start_as("codex_cli_rs");
+    let payload = json!({"sample":"ERROR secret-do-not-log"});
+    let out = m.call("preview_log", payload.clone());
+    m.close();
+    let row = query(&["audit", "--json", "--agent", "codex", "--limit", "1"]);
+    assert_eq!(row[0]["operation"], "preview_log");
+    assert_eq!(row[0]["result"], "ok");
+    assert_eq!(
+        row[0]["estimated_input_tokens"],
+        payload.to_string().len().div_ceil(4)
+    );
+    assert_eq!(
+        row[0]["estimated_output_tokens"],
+        out.to_string().len().div_ceil(4)
+    );
+    let report = query(&["audit", "--json", "--agent", "codex", "--summary"]);
+    assert_eq!(report["events"], 1);
+    assert_eq!(
+        report["estimated_output_tokens"],
+        row[0]["estimated_output_tokens"]
+    );
+    let mut m = Mcp::start_as("sensitive-client-identifier");
+    m.call("preview_log", json!({"sample":"error do-not-log"}));
+    m.close();
+    let events = query(&["audit", "--json", "--limit", "500"]);
+    let events = events.as_array().unwrap();
+    assert!(events.iter().all(|e| e["profile"] == "default"));
+    assert!(events.iter().any(|e| e["service"] == "jira"
+        && e["operation"] == "jira_preview"
+        && e["result"] == "denied"));
+    assert!(events.iter().any(|e| e["agent"] == "cli"
+        && e["operation"] == "confluence_approve"
+        && e["result"] == "ok"));
+    assert!(
+        events
+            .iter()
+            .any(|e| e["service"] == "jenkins" && e["operation"] == "devops_read")
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["operation"] == "jira_approve" && e["result"] == "cancelled")
+    );
+    let dev = query(&["--profile", "dev", "audit", "--json", "--service", "jira"]);
+    assert!(!dev.as_array().unwrap().is_empty());
+    assert!(
+        dev.as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["profile"] == "dev" && e["service"] == "jira")
+    );
+    let root = dirs::config_dir().unwrap().join("agent-devops-kit");
+    for path in [
+        root.join("audit.jsonl"),
+        root.join("profiles/dev/audit.jsonl"),
+    ] {
+        let raw = fs::read_to_string(path).unwrap();
+        for secret in [
+            "alice",
+            "sensitive-client-identifier",
+            "do-not-log",
+            "ABC-1",
+            "fixture-",
+            "private-tail",
+            "sample comment",
+            "dev draft",
+            endpoint,
+        ] {
+            assert!(!raw.contains(secret));
+        }
+    }
 }

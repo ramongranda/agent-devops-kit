@@ -141,7 +141,7 @@ impl Connection {
     }
 }
 
-async fn enroll(service: &str, renew: bool) -> Result<()> {
+async fn enroll(service: &str, renew: bool) -> Result<bool> {
     let existing = Connection::load(service)?;
     if renew && existing.is_none() {
         return Err("service not configured");
@@ -153,13 +153,13 @@ async fn enroll(service: &str, renew: bool) -> Result<()> {
             match ask(&format!("{service} {} [Enter=reuse, edit, skip]", c.base))?.as_str() {
                 "" => (c, false),
                 "edit" => (new_connection(service)?, true),
-                "skip" => return Ok(()),
+                "skip" => return Ok(false),
                 _ => return Err("invalid choice"),
             }
         }
     } else {
         if ask(&format!("Configure {service}? [y/N]"))? != "y" {
-            return Ok(());
+            return Ok(false);
         }
         (new_connection(service)?, true)
     };
@@ -184,7 +184,7 @@ async fn enroll(service: &str, renew: bool) -> Result<()> {
             .map_err(|_| "cannot save config")?;
     }
     eprintln!("{service}: verified");
-    Ok(())
+    Ok(true)
 }
 
 fn new_connection(service: &str) -> Result<Connection> {
@@ -223,11 +223,15 @@ pub async fn setup(renew: Option<&str>) -> Result<()> {
         .map_err(|_| "cannot open lock")?;
     fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| "setup already running")?;
     if let Some(service) = renew {
-        return enroll(service, true).await;
+        return crate::audit::cli("renew", service, enroll(service, true).await).map(drop);
     }
     let mut failed = false;
     for service in SERVICES {
-        if let Err(e) = enroll(service, false).await {
+        let result = enroll(service, false).await;
+        if matches!(result, Ok(false)) {
+            continue;
+        }
+        if let Err(e) = crate::audit::cli("setup", service, result) {
             eprintln!("{service}: {e}");
             failed = true;
         }

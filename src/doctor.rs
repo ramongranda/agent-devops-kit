@@ -192,6 +192,9 @@ pub async fn run(args: &[String]) -> Result<bool> {
     for task in tasks {
         let check = task.await.map_err(|_| "diagnostic interrupted")?;
         configured |= check.status != "skip";
+        if check.status != "skip" {
+            crate::audit::diagnostic(check.name, check.status == "ok");
+        }
         if check.name == "confluence" && check.status != "skip" {
             checks.push(match archive::root().await {
                 Ok(path) if std::fs::read_dir(path).is_ok() => {

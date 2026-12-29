@@ -6,7 +6,7 @@ use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
-const UNKNOWN: &str = "write outcome uncertain, inspect Jira before any retry";
+pub(crate) const UNKNOWN: &str = "write outcome uncertain, inspect Jira before any retry";
 
 struct Jira {
     c: Connection,

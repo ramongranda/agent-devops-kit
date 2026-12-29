@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const SERVICE: &str = "confluence";
-const UNKNOWN: &str =
+pub(crate) const UNKNOWN: &str =
     "publication incomplete or uncertain, inspect the page and attachments before retrying";
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]

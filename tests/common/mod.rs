@@ -7,23 +7,35 @@ pub const BIN: &str = env!("CARGO_BIN_EXE_agent-devops-kit");
 
 pub struct Mcp {
     child: Child,
+    _config: Option<tempfile::TempDir>,
     stdout: BufReader<ChildStdout>,
     id: u32,
 }
 impl Mcp {
     pub fn start() -> Self {
-        let mut child = Command::new(BIN)
+        Self::start_as("smoke")
+    }
+    pub fn start_as(name: &str) -> Self {
+        let mut cmd = Command::new(BIN);
+        let config = std::env::var_os("ADK_TEST_CHILD")
+            .is_none()
+            .then(|| tempfile::tempdir().unwrap());
+        if let Some(dir) = &config {
+            cmd.env("XDG_CONFIG_HOME", dir.path());
+        }
+        let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         let mut s = Self {
+            _config: config,
             child,
             stdout,
             id: 0,
         };
-        s.send("initialize",json!({"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}));
+        s.send("initialize",json!({"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":name,"version":"1"}}));
         writeln!(
             s.child.stdin.as_mut().unwrap(),
             "{}",

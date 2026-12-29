@@ -9,7 +9,7 @@ use std::{
 };
 
 const INVALID: &str = "invalid policy.json, writes blocked";
-const DENIED: &str = "read-only profile policy blocks this operation";
+pub(crate) const DENIED: &str = "read-only profile policy blocks this operation";
 const BUSY: &str = "profile policy busy, retry after the current operation";
 const USAGE: &str = "policy show | policy set read-only|approval [jira|confluence]";
 
