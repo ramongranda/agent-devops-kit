@@ -93,7 +93,57 @@ pub fn handle(mut r: Request, state: &Shared) {
         ("GET", "/github/user") => json!({"login":"alice"}),
         ("GET", "/confluence/rest/api/user/current") => json!({"username":"alice","type":"known"}),
         ("GET", "/sonar/api/authentication/validate") => json!({"valid":true}),
+        ("GET", "/sonar/api/measures/component") => {
+            assert!(url.contains("branch=release%2Fv1"));
+            if url.contains("component=test%3Asrc%2Flib.rs") {
+                assert!(url.contains("new_technical_debt"));
+                json!({"component":{"key":"test:src/lib.rs","measures":[
+                    {"metric":"new_coverage","period":{"value":"0.0"}},
+                    {"metric":"new_technical_debt","period":{"value":"30"}}
+                ]}})
+            } else {
+                assert!(url.contains("component=test") && url.contains("sqale_index"));
+                json!({"component":{"key":"test","measures":[
+                    {"metric":"coverage","value":"82.5"},{"metric":"sqale_index","value":"120"},
+                    {"metric":"duplicated_lines_density","value":"4.2"},{"metric":"vulnerabilities","value":"0"}
+                ]}})
+            }
+        }
+        ("GET", "/sonar/api/measures/component_tree") => {
+            assert!(
+                url.contains("q=lib.rs")
+                    && url.contains("strategy=leaves")
+                    && url.contains("qualifiers=FIL%2CUTS")
+                    && url.contains("branch=release%2Fv1")
+            );
+            json!({"paging":{"pageIndex":1,"pageSize":10,"total":1},"components":[
+                {"key":"test:src/lib.rs","path":"src/lib.rs","measures":[{"metric":"coverage","value":"96.5"}]}
+            ]})
+        }
+        ("GET", "/sonar/api/issues/search") => {
+            assert!(url.contains("resolved=false") && url.contains("ps=10"));
+            if url.contains("impactSoftwareQualities=MAINTAINABILITY") {
+                assert!(
+                    url.contains("inNewCodePeriod=true")
+                        && url.contains("componentKeys=test%3Asrc%2Flib.rs")
+                        && url.contains("rules=rust%3AS100")
+                        && url.contains("branch=release%2Fv1")
+                );
+                json!({"paging":{"pageIndex":1,"pageSize":10,"total":1},"issues":[
+                    {"key":"AB","rule":"rust:S100","component":"test:src/lib.rs","line":5,"message":"Naming convention","effort":"5min","impacts":[{"softwareQuality":"MAINTAINABILITY","severity":"LOW"}],"flows":["unneeded-detail"]}
+                ]})
+            } else {
+                assert!(url.contains("types=VULNERABILITY") && url.contains("componentKeys=test"));
+                let page = if url.contains("&p=2&") { 2 } else { 1 };
+                json!({"paging":{"pageIndex":page,"pageSize":10,"total":11},"issues":[
+                    {"type":"VULNERABILITY","severity":"MAJOR","component":"test:src/lib.rs","message":"Review existing report"}
+                ]})
+            }
+        }
         ("GET", "/sonar/api/qualitygates/project_status") => {
+            if url.contains("branch=release%2Fv1") {
+                return r.respond(Response::from_string(json!({"projectStatus":{"status":"ERROR","conditions":[{"status":"ERROR","metricKey":"new_coverage"}]}}).to_string())).unwrap();
+            }
             json!({"projectStatus":{"status":"OK"}})
         }
         ("GET", "/github/repos/org/demo/actions/runs/9") => json!({"status":"completed"}),

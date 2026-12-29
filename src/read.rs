@@ -22,6 +22,7 @@ pub enum Read {
     },
     Sonar {
         project: String,
+        branch: Option<String>,
     },
 }
 pub(crate) fn segment(s: &str) -> Result<&str> {
@@ -87,14 +88,11 @@ impl Read {
                     .await?;
                 json!({"run":run,"status":short(&v["status"]),"conclusion":short(&v["conclusion"]),"sha":short(&v["head_sha"])})
             }
-            Self::Sonar { project } => {
+            Self::Sonar { project, branch } => {
+                let mut params = vec![("projectKey", project.as_str())];
+                crate::sonar::branch_query(branch.as_deref(), &mut params)?;
                 let v = c
-                    .get(
-                        service,
-                        &token,
-                        "api/qualitygates/project_status",
-                        &[("projectKey", &project)],
-                    )
+                    .get(service, &token, "api/qualitygates/project_status", &params)
                     .await?;
                 let gate = &v["projectStatus"];
                 let failed: Vec<_> = gate["conditions"]

@@ -143,6 +143,7 @@ fn desktop() {
 }
 
 fn exercise(m: &mut Mcp, state: &api::Shared) {
+    sonar(m);
     let runs = m.call(
         "github_runs",
         json!({"owner":"org","repo":"demo","branch":"release/v1","head_sha":"a".repeat(40)}),
@@ -381,4 +382,54 @@ fn jira(m: &mut Mcp, state: &api::Shared) {
     let s = state.lock().unwrap();
     assert_eq!(s.writes.len(), 3);
     assert_eq!(s.writes[1]["body"], "sample comment");
+}
+
+fn sonar(m: &mut Mcp) {
+    let gate = m.call(
+        "devops_read",
+        json!({"request":{"service":"sonar","project":"test","branch":"release/v1"}}),
+    );
+    assert_eq!(gate["failed"], json!(["new_coverage"]));
+    let project = m.call(
+        "sonar_metrics",
+        json!({"component":"test","branch":"release/v1"}),
+    );
+    assert_eq!(project["metrics"]["coverage"], "82.5");
+    assert_eq!(project["metrics"]["vulnerabilities"], "0");
+    assert_eq!(project["metrics"]["sqale_index"], "120");
+    assert_eq!(project["metrics"]["duplicated_lines_density"], "4.2");
+    let files = m.call(
+        "sonar_files",
+        json!({"component":"test","query":"lib.rs","branch":"release/v1"}),
+    );
+    assert_eq!(files["files"][0]["metrics"]["coverage"], "96.5");
+    assert!(files["next_page"].is_null());
+    let file = &files["files"][0]["component"];
+    let measures = m.call(
+        "sonar_metrics",
+        json!({"component":file,"branch":"release/v1","new_code":true}),
+    );
+    assert_eq!(measures["metrics"]["new_coverage"], "0.0");
+    assert_eq!(measures["metrics"]["new_technical_debt"], "30");
+    assert!(
+        measures["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("new_duplicated_lines"))
+    );
+    let issues=m.call("sonar_issues",json!({"component":file,"branch":"release/v1","rule":"rust:S100","kind":"code_smell","new_code":true,"mqr":true}));
+    assert_eq!(issues["issues"][0]["impacts"][0]["severity"], "LOW");
+    assert_eq!(issues["issues"][0]["line"], 5);
+    assert!(!issues.to_string().contains("unneeded-detail"));
+    let first = m.call(
+        "sonar_issues",
+        json!({"component":"test","kind":"vulnerability"}),
+    );
+    assert_eq!(first["next_page"], 2);
+    let last = m.call(
+        "sonar_issues",
+        json!({"component":"test","kind":"vulnerability","page":2}),
+    );
+    assert!(last["next_page"].is_null());
+    assert_eq!(last["issues"][0]["type"], "VULNERABILITY");
 }

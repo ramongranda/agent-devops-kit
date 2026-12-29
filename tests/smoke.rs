@@ -6,6 +6,12 @@ fn stdio() {
     let tools = m.send("tools/list", json!({}));
     for (name, fields) in [
         (
+            "sonar_metrics",
+            &["component", "branch", "new_code", "mqr"][..],
+        ),
+        ("sonar_files", &["component", "branch", "query", "page"][..]),
+        ("sonar_issues", &["component", "kind", "rule", "page"][..]),
+        (
             "github_runs",
             &["owner", "repo", "head_sha", "branch", "page"][..],
         ),
@@ -58,7 +64,10 @@ fn stdio() {
             "jira_preview",
             "jira_search",
             "jira_transitions",
-            "preview_log"
+            "preview_log",
+            "sonar_files",
+            "sonar_issues",
+            "sonar_metrics"
         ]
     );
     let v = m.call("preview_log", json!({"sample":"ok\nERROR x\nERROR x"}));

@@ -131,6 +131,40 @@ El puente vuelve a comprobar la tarea tras la confirmación. Existe una pequeña
 
 La confirmación interactiva evita escrituras mediante MCP, pero un proceso con acceso a una terminal bajo la misma cuenta podría automatizarla. Para una separación estricta, limitar la cuenta de Jira a lectura o aislar al agente del entorno de aprobación.
 
+## SonarQube Server
+
+Las herramientas consultan análisis existentes con el token de lectura configurado en AMK. Usar la clave del proyecto en `component`. Para consultar una rama, añadir `branch` si la edición del servidor lo permite. Omitirla para la rama principal.
+
+1. Consultar el Quality Gate con `devops_read`. La respuesta indica el estado y las métricas que incumplen el umbral.
+
+   ```json
+   {"request":{"service":"sonar","project":"demo","branch":"release/v1"}}
+   ```
+
+2. Pedir a `sonar_metrics` un resumen del proyecto o de un archivo. Usar `new_code` para restringir la consulta al período de código nuevo definido en SonarQube.
+
+   ```json
+   {"component":"demo","branch":"release/v1","new_code":true}
+   ```
+
+3. Buscar el archivo con `sonar_files`. El filtro opcional `query` requiere al menos tres caracteres. Cada resultado contiene la ruta, las métricas disponibles y la clave exacta de componente.
+
+   ```json
+   {"component":"demo","branch":"release/v1","query":"lib.rs"}
+   ```
+
+4. Pasar la clave devuelta a `sonar_issues` para listar incidencias sin resolver. Se puede filtrar por `rule` y por `kind` con los valores `bug`, `vulnerability` o `code_smell`. Los mensajes se limitan a 180 caracteres. Se omiten los flujos detallados.
+
+   ```json
+   {"component":"demo:src/lib.rs","branch":"release/v1","kind":"code_smell","rule":"rust:S100"}
+   ```
+
+Las listas de archivos e incidencias devuelven diez registros por página. Repetir la consulta con `page` igual a `next_page` hasta recibir `null`.
+
+Se usa el modo estándar por defecto. Añadir `"mqr":true` a las tres herramientas `sonar_*` para usar las métricas Multi-Quality Rule. En ese modo, los filtros anteriores corresponden a impactos de fiabilidad, seguridad y mantenibilidad, respectivamente. Una incidencia puede tener varios impactos. Los puntos críticos de seguridad (Security Hotspots) se gestionan por separado y quedan fuera de estas consultas.
+
+Los valores conservan la representación textual de la [Web API de SonarQube](https://docs.sonarsource.com/sonarqube-server/extension-guide/web-api). La cobertura y la densidad de duplicación se expresan en porcentaje, la deuda técnica en minutos y las líneas duplicadas o sin cobertura en unidades. En `sonar_metrics`, `missing` identifica las [métricas](https://docs.sonarsource.com/sonarqube-server/user-guide/code-metrics/metrics-definition) que no devolvió el servidor. Un valor ausente no equivale a cero. La disponibilidad de filtros y métricas depende de la versión y edición instaladas.
+
 ## GitHub Actions
 
 Configurar `github` con acceso de lectura a Actions en los repositorios necesarios. La base admite GitHub Enterprise con prefijo de instalación. Para investigar un fallo, usar estas herramientas MCP en orden.
