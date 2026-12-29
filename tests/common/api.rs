@@ -4,6 +4,10 @@ use tiny_http::{Header, Request, Response};
 
 pub struct State {
     pub renewed: bool,
+    pub jira_reads: usize,
+    pub page_bodies: usize,
+    pub page_checks: usize,
+    pub page_denied: bool,
     pub denied: bool,
     pub ticket: Value,
     pub pages: Value,
@@ -14,6 +18,10 @@ pub type Shared = Arc<Mutex<State>>;
 pub fn new() -> Shared {
     Arc::new(Mutex::new(State {
         renewed: false,
+        jira_reads: 0,
+        page_bodies: 0,
+        page_checks: 0,
+        page_denied: false,
         denied: false,
         writes: vec![],
         attachments: vec![],
@@ -187,7 +195,10 @@ pub fn handle(mut r: Request, state: &Shared) {
             return r.respond(response).unwrap();
         }
         ("GET", "/jira/rest/api/2/search") => json!({"issues":[s.ticket],"total":2}),
-        ("GET", "/jira/rest/api/2/issue/ABC-1") => s.ticket.clone(),
+        ("GET", "/jira/rest/api/2/issue/ABC-1") => {
+            s.jira_reads += 1;
+            s.ticket.clone()
+        }
         ("GET", "/jira/rest/api/2/issue/ABC-1/transitions") => {
             json!({"transitions":[{"id":"31","name":"Close","to":{"id":"6","name":"Done"}}]})
         }
@@ -213,7 +224,19 @@ pub fn handle(mut r: Request, state: &Shared) {
             assert!(url.contains("limit=1") && url.contains("space%3D%22DOC%22"));
             json!({"results":[s.pages["7"]],"_links":{"next":"https://invalid.example/"}})
         }
-        ("GET", "/confluence/rest/api/content/7") => s.pages["7"].clone(),
+        ("GET", "/confluence/rest/api/content/7") => {
+            if s.page_denied {
+                return r.respond(Response::empty(403)).unwrap();
+            }
+            let mut page = s.pages["7"].clone();
+            if url.contains("body.view") {
+                s.page_bodies += 1;
+            } else if !url.contains("body.storage") {
+                s.page_checks += 1;
+                page.as_object_mut().unwrap().remove("body");
+            }
+            page
+        }
         ("GET", "/confluence/rest/api/content/8") => s.pages["8"].clone(),
         ("POST", "/confluence/rest/api/content") => {
             let mut data = body();

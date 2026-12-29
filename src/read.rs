@@ -2,7 +2,7 @@ use crate::config::{Connection, Result};
 use rmcp::schemars;
 use serde_json::{Value, json};
 
-#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(tag = "service", rename_all = "lowercase")]
 pub enum Read {
     Jenkins {
@@ -41,7 +41,8 @@ fn short(v: &Value) -> String {
 }
 
 impl Read {
-    pub async fn run(self) -> Result<String> {
+    pub async fn run(self, options: crate::cache::Options) -> Result<String> {
+        options.validate()?;
         let service = match self {
             Self::Jenkins { .. } => "jenkins",
             Self::Jira { .. } => "jira",
@@ -51,6 +52,17 @@ impl Read {
         };
         let c = Connection::load(service)?.ok_or("service disabled, run setup")?;
         let token = tokio::task::block_in_place(|| c.token(service))?;
+        if let Self::Confluence { page } = self {
+            let (v, id, age) =
+                crate::confluence::fetch_page(&c, &token, page, options.max_age_seconds).await?;
+            let result = json!({"page":page,"title":short(&v["title"]),"version":v["version"]["number"].as_u64(),"amk":id});
+            return Ok(options.reply(result, age));
+        }
+        let key = serde_json::to_string(&self).map_err(|_| "invalid read request")?;
+        let slot = crate::cache::Slot::new(&c, service, &token, &key);
+        if let Some((cached, age)) = slot.get(options.max_age_seconds.unwrap_or(0)) {
+            return Ok(options.reply(cached, Some(age)));
+        }
         let out = match self {
             Self::Jenkins { job, build } => {
                 let b =
@@ -69,10 +81,7 @@ impl Read {
                 let f = &v["fields"];
                 json!({"key":short(&v["key"]),"summary":short(&f["summary"]),"status":short(&f["status"]["name"]),"assignee":short(&f["assignee"]["displayName"])})
             }
-            Self::Confluence { page } => {
-                let (v, id) = crate::confluence::fetch_page(&c, &token, page).await?;
-                json!({"page":page,"title":short(&v["title"]),"version":v["version"]["number"].as_u64(),"amk":id})
-            }
+            Self::Confluence { .. } => unreachable!(),
             Self::Github { owner, repo, run } => {
                 let v = c
                     .get(
@@ -106,7 +115,10 @@ impl Read {
                 json!({"status":short(&gate["status"]),"failed":failed})
             }
         };
-        Ok(out.to_string())
+        if options.max_age_seconds.is_some() || options.if_none_match.is_some() {
+            slot.put(&out, &token)
+        }
+        Ok(options.reply(out, None))
     }
 }
 #[test]

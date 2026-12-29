@@ -209,6 +209,24 @@ Configurar cada cliente con transporte stdio, ruta absoluta al binario instalado
 
 Devuelve estado de build, resumen de incidencia, metadatos de página, estado de ejecución o quality gate, respectivamente. Se limitan los campos y el texto. La herramienta `preview_log` solo procesa muestras sintéticas aportadas por el cliente. No enviar logs reales.
 
+### Caché y respuestas condicionales
+
+Desde 0.5.0, `devops_read` y `confluence_page` admiten dos argumentos opcionales. En `devops_read` se incluyen al mismo nivel que `request`. Ejemplo para consultar el estado de una incidencia y repetir la consulta con la etiqueta recibida en la primera respuesta.
+
+```json
+{"request":{"service":"jira","issue":"ABC-1"},"max_age_seconds":10}
+{"request":{"service":"jira","issue":"ABC-1"},"max_age_seconds":10,"if_none_match":"0123456789abcdef01234567"}
+```
+
+- `max_age_seconds` acepta enteros de 0 a 60. Cero solicita datos frescos e incluye un `etag`. Un valor positivo permite reutilizar datos durante ese intervalo. Si se reutilizan, `age_seconds` muestra su antigüedad en segundos completos.
+- `if_none_match` acepta el `etag` devuelto para la misma consulta. Sustituir el valor del ejemplo por el recibido. Si el resultado visible coincide, el agente recibe `{"unchanged":true}` y, cuando corresponda, `age_seconds`. Conservar la etiqueta anterior mientras el resultado siga igual. Si cambia, se recibe el nuevo resultado con su etiqueta. Se comparan los campos devueltos por el puente. Los cambios en campos omitidos no alteran la etiqueta.
+
+**Estados de Jenkins, Jira, GitHub Actions y SonarQube.** Por defecto, `devops_read` consulta el servidor. Con una antigüedad positiva, durante ese plazo se pueden ver estados anteriores a un cambio externo o una revocación de permisos. Para comprobar el estado actual usar `max_age_seconds: 0`. Tras enviar cambios a Jira, el puente invalida las entradas del perfil mediante una marca temporal local compartida entre procesos.
+
+**Confluence.** El puente comprueba en cada lectura el acceso, la versión, el espacio y los antecesores. Si la versión coincide, puede reutilizar el cuerpo de la página durante 60 segundos por defecto. Esto evita descargar de nuevo el HTML al leer varias secciones. Una versión nueva exige descargar la página completa. Un fallo de validación interrumpe la lectura. La ruta y la copia Markdown en AMK se comprueban también al reutilizar contenido. Las macros dinámicas pueden cambiar sin incrementar la versión, por lo que conviene usar cero para volver a renderizarlas. Para leer una sección, `version` sigue siendo obligatorio.
+
+La caché de cada proceso MCP admite hasta 32 entradas y 4 MiB de datos serializados. La clave interna distingue perfil, servicio, servidor, usuario, credencial y recurso. Las respuestas temporales se guardan en memoria. El archivo Markdown de AMK y su historial mantienen su funcionamiento habitual. Búsquedas, logs, diagnósticos, borradores y aprobaciones consultan siempre sus fuentes habituales.
+
 ## Confluence Server y Data Center
 
 ### Copias Markdown en Agent Memory Kit

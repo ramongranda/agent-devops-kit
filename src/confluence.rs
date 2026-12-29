@@ -58,6 +58,8 @@ impl Search {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct Page {
+    #[serde(flatten)]
+    options: crate::cache::Options,
     page: u64,
     /// Omit for the outline. Section 0 is the introduction.
     section: Option<usize>,
@@ -167,21 +169,70 @@ fn split(html: &str) -> Vec<Section> {
     sections
 }
 
-pub async fn fetch_page(c: &Connection, token: &str, page: u64) -> Result<(Value, String)> {
+pub async fn fetch_page(
+    c: &Connection,
+    token: &str,
+    page: u64,
+    max_age: Option<u64>,
+) -> Result<(Value, String, Option<u64>)> {
+    if page == 0 {
+        return Err("expected positive page ID");
+    }
+    let page_id = page.to_string();
+    let path = format!("rest/api/content/{page}");
+    let slot = crate::cache::Slot::new(c, "confluence", token, &path);
+    if let Some((cached, age)) = slot.get(max_age.unwrap_or(60)) {
+        // Always recheck access, page version and hierarchy. A move can leave
+        // the page version unchanged. Never reuse a body after a failed check.
+        let response = c
+            .get(
+                "confluence",
+                token,
+                &path,
+                &[("expand", "version,space,ancestors")],
+            )
+            .await;
+        let mut v = match response {
+            Ok(v) => v,
+            Err(e) => {
+                slot.remove();
+                return Err(e);
+            }
+        };
+        if v["id"].as_str() == Some(page_id.as_str())
+            && v["version"]["number"].as_u64().is_some()
+            && v["version"]["number"] == cached["version"]
+        {
+            v["body"] = json!({"view":{"value":cached["html"]}});
+            let id = crate::archive::capture(&c.base, token, page, &v).await?;
+            return Ok((v, id, Some(age)));
+        }
+        slot.remove();
+    }
     let v = c
         .get(
             "confluence",
             token,
-            &format!("rest/api/content/{page}"),
+            &path,
             &[("expand", "version,body.view,space,ancestors")],
         )
         .await?;
+    if v["id"].as_str() != Some(page_id.as_str()) {
+        return Err("unexpected Confluence page");
+    }
     let id = crate::archive::capture(&c.base, token, page, &v).await?;
-    Ok((v, id))
+    if let Some(html) = v["body"]["view"]["value"].as_str() {
+        slot.put(
+            &json!({"version":v["version"]["number"],"html":html}),
+            token,
+        );
+    }
+    Ok((v, id, None))
 }
 
 impl Page {
     pub async fn run(self) -> Result<String> {
+        self.options.validate()?;
         if self.page == 0 || !(1..=6000).contains(&self.chars.unwrap_or(2000)) {
             return Err("expected positive page ID and chars 1..6000");
         }
@@ -190,10 +241,10 @@ impl Page {
         }
         let c = Connection::load("confluence")?.ok_or("configure Confluence first")?;
         let token = tokio::task::block_in_place(|| c.token("confluence"))?;
-        let (v, id) = fetch_page(&c, &token, self.page).await?;
+        let (v, id, age) = fetch_page(&c, &token, self.page, self.options.max_age_seconds).await?;
         let mut result = self.render(&v)?;
         result["amk"] = json!(id);
-        Ok(result.to_string())
+        Ok(self.options.reply(result, age))
     }
     fn render(&self, v: &Value) -> Result<Value> {
         let version = v["version"]["number"]
@@ -251,6 +302,7 @@ mod tests {
     #[test]
     fn unicode_and_stale_version() {
         let mut page = Page {
+            options: Default::default(),
             page: 7,
             section: Some(0),
             start: 0,

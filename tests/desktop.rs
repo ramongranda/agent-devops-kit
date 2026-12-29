@@ -274,6 +274,7 @@ fn exercise(m: &mut Mcp, state: &api::Shared) {
     );
     assert_eq!(more["more_data"], false);
     assert_eq!(more["groups"][0]["text"], "warning: retry");
+    cache_reads(m, state);
     policies(m, state);
     wiki(m, state);
     jira(m, state);
@@ -336,6 +337,8 @@ fn wiki(m: &mut Mcp, state: &api::Shared) {
     approve(&draft, "PUBLISH", "page changed", || {
         state.lock().unwrap().pages["7"]["version"]["number"] = json!(9)
     });
+    let updated = m.call("confluence_page", json!({"page":7}));
+    assert_eq!(updated["version"], 9);
     let home = dirs::home_dir().unwrap();
     let local = home.join("example.md");
     fs::write(&local, "**Additional**").unwrap();
@@ -410,6 +413,8 @@ fn wiki(m: &mut Mcp, state: &api::Shared) {
 }
 
 fn jira(m: &mut Mcp, state: &api::Shared) {
+    let snapshot = json!({"request":{"service":"jira","issue":"ABC-1"},"max_age_seconds":60});
+    assert_eq!(m.call("devops_read", snapshot.clone())["summary"], "sample");
     assert_eq!(
         m.call("jira_search", json!({"jql":"project = ABC","limit":1}))["next_start"],
         1
@@ -437,6 +442,7 @@ fn jira(m: &mut Mcp, state: &api::Shared) {
     approve(&draft, "", "draft missing or consumed", || {});
     let draft = propose(json!({"action":"transition","id":"31"}));
     approve(&draft, "ABC-1", "Jira change verified", || {});
+    assert_eq!(m.call("devops_read", snapshot)["summary"], "updated");
     let s = state.lock().unwrap();
     assert_eq!(s.writes.len(), 3);
     assert_eq!(s.writes[1]["body"], "sample comment");
@@ -716,4 +722,66 @@ fn audit(endpoint: &str) {
             assert!(!raw.contains(secret));
         }
     }
+}
+
+fn cache_reads(m: &mut Mcp, state: &api::Shared) {
+    let request = json!({"service":"jira","issue":"ABC-1"});
+    let first = m.call(
+        "devops_read",
+        json!({"request":request,"max_age_seconds":60}),
+    );
+    let reads = state.lock().unwrap().jira_reads;
+    let repeat = m.call(
+        "devops_read",
+        json!({"request":request,"max_age_seconds":60,"if_none_match":first["etag"]}),
+    );
+    assert_eq!(repeat["unchanged"], true);
+    assert!(repeat.get("summary").is_none());
+    assert_eq!(state.lock().unwrap().jira_reads, reads);
+    state.lock().unwrap().ticket["fields"]["summary"] = json!("remote");
+    let changed = m.call(
+        "devops_read",
+        json!({"request":request,"max_age_seconds":0,"if_none_match":first["etag"]}),
+    );
+    assert_eq!(changed["summary"], "remote");
+    assert_ne!(changed["etag"], first["etag"]);
+    state.lock().unwrap().ticket["fields"]["summary"] = json!("sample");
+    assert_eq!(
+        m.call("devops_read", json!({"request":request}))["summary"],
+        "sample"
+    );
+    assert_eq!(state.lock().unwrap().jira_reads, reads + 2);
+
+    let page = m.call("confluence_page", json!({"page":7,"max_age_seconds":0}));
+    let bodies = state.lock().unwrap().page_bodies;
+    let checks = state.lock().unwrap().page_checks;
+    let same = m.call(
+        "confluence_page",
+        json!({"page":7,"if_none_match":page["etag"]}),
+    );
+    assert_eq!(same["unchanged"], true);
+    assert!(same.to_string().len() < page.to_string().len());
+    eprintln!(
+        "Confluence response bytes, full {} repeated {}",
+        page.to_string().len(),
+        same.to_string().len()
+    );
+    assert_eq!(state.lock().unwrap().page_bodies, bodies);
+    assert_eq!(state.lock().unwrap().page_checks, checks + 1);
+    let home = dirs::home_dir().unwrap().join("Obsidian/SharedAgentMemory");
+    let path = home.join(page["amk"].as_str().unwrap());
+    fs::remove_file(&path).unwrap();
+    m.call("confluence_page", json!({"page":7,"section":1,"version":8}));
+    assert!(fs::read_to_string(path).unwrap().contains("private-tail"));
+    assert_eq!(state.lock().unwrap().page_bodies, bodies);
+    state.lock().unwrap().page_denied = true;
+    let denied = m.send(
+        "tools/call",
+        json!({"name":"confluence_page","arguments":{"page":7}}),
+    );
+    assert_eq!(denied["isError"], true);
+    assert!(denied.to_string().contains("403"));
+    state.lock().unwrap().page_denied = false;
+    m.call("confluence_page", json!({"page":7}));
+    assert_eq!(state.lock().unwrap().page_bodies, bodies + 1);
 }

@@ -246,7 +246,9 @@ pub async fn approve(id: &str) -> Result<()> {
         return Err("issue or account changed");
     }
     fresh(draft.created)?;
-    j.apply(&p, &preview).await?;
+    let result = j.apply(&p, &preview).await;
+    crate::cache::invalidate_jira();
+    result?;
     eprintln!("Jira change verified");
     Ok(())
 }

@@ -6,6 +6,14 @@ fn stdio() {
     let tools = m.send("tools/list", json!({}));
     for (name, fields) in [
         (
+            "devops_read",
+            &["request", "max_age_seconds", "if_none_match"][..],
+        ),
+        (
+            "confluence_page",
+            &["page", "section", "max_age_seconds", "if_none_match"][..],
+        ),
+        (
             "sonar_metrics",
             &["component", "branch", "new_code", "mqr"][..],
         ),
