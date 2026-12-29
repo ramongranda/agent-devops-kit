@@ -2,6 +2,8 @@
 
 Puente local en Rust para clientes MCP por stdio. Accede directamente por HTTPS a Jenkins, Jira y Confluence Server/Data Center, GitHub Actions y SonarQube Server. No requiere instalar MCP en los servidores.
 
+**Al actualizar a 0.3.0**, Jira y Confluence quedan en modo de solo lectura hasta configurar los [permisos por perfil](#permisos-de-escritura-por-perfil).
+
 ## Ecosistema Agent
 
 Agent es una familia de proyectos para agentes de desarrollo. Elige los componentes que necesites.
@@ -110,6 +112,29 @@ El nombre debe empezar por una letra minúscula y admite hasta 32 caracteres ASC
 
 Los diagnósticos y las propuestas de Jira y Confluence indican el perfil. Para aprobar una propuesta de desarrollo, usar `agent-devops-kit --profile desarrollo approve ID`. Una aprobación desde otro perfil falla y deja disponible la propuesta original. Los archivos de configuración y borradores de perfiles adicionales se guardan en `agent-devops-kit/profiles/<perfil>/` dentro del directorio de configuración. Las copias Markdown y su historial utilizan `<perfil>-<sitio>` como carpeta del sitio. El vault sigue siendo compartido. Los perfiles separan los datos de trabajo del puente y los usuarios con acceso al mismo vault pueden leer todas sus páginas.
 
+## Permisos de escritura por perfil
+
+**Cambio en 0.3.0.** Todos los perfiles sin política explícita, incluido `default` después de actualizar, empiezan en solo lectura. Para recuperar las propuestas con revisión humana en el perfil original, ejecutar `agent-devops-kit --profile default policy set approval` con el binario actualizado.
+
+```sh
+agent-devops-kit --profile produccion policy set read-only
+agent-devops-kit --profile desarrollo policy set approval
+agent-devops-kit --profile preprod policy set approval jira
+agent-devops-kit --profile preprod policy set read-only confluence
+agent-devops-kit --profile preprod policy show
+```
+
+Omitir el servicio aplica el modo a Jira y Confluence. Especificar un servicio conserva el modo del otro. Jenkins, GitHub Actions y SonarQube siguen ofreciendo solo consultas.
+
+| Modo | Comportamiento |
+| --- | --- |
+| `read-only` | Permite consultas y mantiene las copias Markdown en AMK. Bloquea la creación de borradores y la aprobación de cambios pendientes |
+| `approval` | Permite preparar propuestas. La edición de Jira y la publicación de páginas o adjuntos de Confluence requieren confirmación humana en la terminal y permisos en el servidor |
+
+El comando `policy` solo está disponible en la CLI. El puente vuelve a comprobar los permisos antes de enviar cambios. Si pasan a solo lectura durante la revisión, el envío se cancela y el borrador abierto se consume. Si la aprobación ya estaba bloqueada al intentar abrirlo, el borrador sigue disponible hasta que caduque. Mientras se envía una modificación, el comando de cambio de política devuelve un error de bloqueo y se puede repetir al finalizar. Los cambios de política se aplican sin reiniciar procesos de la versión 0.3.0 o posterior.
+
+La configuración se guarda en `policy.json` dentro del perfil. Un archivo inválido bloquea las escrituras y `doctor` informa del error. Se puede restablecer con `policy set read-only`. La política local es independiente de los permisos que comunica el servidor. Un proceso con acceso a la misma cuenta del sistema puede cambiarla o ejecutar versiones anteriores. Para producción, utilizar también credenciales de solo lectura y reiniciar los clientes después de actualizar el puente.
+
 ## Actualización
 
 Desde la versión 0.1.2 se puede actualizar la copia del puente que comparten los clientes MCP. Cerrar los clientes antes de actualizar y volver a abrirlos al terminar. Usar la ruta que mostró `install` si el ejecutable no está en el PATH.
@@ -149,7 +174,7 @@ El comando lee el llavero AMK, verifica la identidad por HTTPS y hace una consul
 
 Una lista vacía confirma que la consulta funciona. Los permisos sobre recursos individuales y las escrituras requieren comprobaciones independientes. En Jira, los permisos de modificación se muestran como `yes`, `no` o `unknown` y son opcionales.
 
-La salida JSON incluye `profile`, `ok` y una lista `checks` con `name`, `status` y `detail`. El estado `skip` indica un cliente sin registrar o un servicio opcional sin configurar. El código de salida es 0 si las comprobaciones pasan y 1 si hay errores, falta el servicio solicitado o no hay ningún servicio configurado. Ante 401 revisar credenciales y SSO. Ante 403 revisar permisos y límites de la API. Ninguno demuestra por sí solo que el token haya caducado.
+La salida JSON incluye `profile`, la política local `policy`, `ok` y una lista `checks` con `name`, `status` y `detail`. El estado `skip` indica un cliente sin registrar o un servicio opcional sin configurar. El código de salida es 0 si las comprobaciones pasan y 1 si hay errores, falta el servicio solicitado o no hay ningún servicio configurado. Ante 401 revisar credenciales y SSO. Ante 403 revisar permisos y límites de la API. Ninguno demuestra por sí solo que el token haya caducado.
 
 ## Conexión MCP
 
@@ -203,6 +228,8 @@ Usar `next_start` en `start` para continuar. El límite por fragmento es de 6000
 
 ### Crear o modificar desde un archivo
 
+Activar el modo `approval` de Confluence en el perfil elegido con `agent-devops-kit policy set approval confluence`.
+
 Preparar un archivo UTF-8 de hasta 64 KiB. Por ejemplo, `guia.md` puede contener lo siguiente.
 
 ````markdown
@@ -250,6 +277,8 @@ La herramienta `jira_search` acepta JQL y devuelve clave, resumen, estado y resp
 Para consultar las transiciones disponibles, llamar a `jira_transitions` con `{"issue":"ABC-1"}`. Usar el ID de la transición, que puede diferir del ID del estado de destino.
 
 ### Cambios con revisión local
+
+Activar el modo `approval` de Jira en el perfil elegido con `agent-devops-kit policy set approval jira`.
 
 `jira_preview` prepara una propuesta por llamada. El cliente recibe el destino, la cuenta, los valores anteriores y nuevos y un identificador de aprobación. Ejemplos independientes en formato JSON Lines.
 

@@ -8,6 +8,7 @@ mod install;
 mod jira;
 mod log;
 mod markdown;
+mod policy;
 mod profile;
 mod publish;
 mod read;
@@ -201,8 +202,9 @@ impl rmcp::ServerHandler for Kit {
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             instructions: Some(format!(
-                "DevOps profile {}. Use the same profile for approvals.",
-                profile::current()
+                "DevOps profile {}. Initial write policy {}. Approval requires a human in the same profile.",
+                profile::current(),
+                policy::current().unwrap_or_default()
             )),
             capabilities: ServerCapabilities::builder().enable_tools().build(),
             ..Default::default()
@@ -224,6 +226,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     match profile::select(&args)? {
         [] => (),
+        [cmd, rest @ ..] if cmd == "policy" => return Ok(policy::run(rest)?),
         [cmd, rest @ ..] if cmd == "doctor" => {
             if !doctor::run(rest).await? {
                 std::process::exit(1);
@@ -238,7 +241,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, id] if cmd == "approve" => return Ok(jira::approve(id).await?),
         [cmd] if cmd == "setup" => return Ok(config::setup(None).await?),
         [cmd, service] if cmd == "renew" => return Ok(config::setup(Some(service)).await?),
-        _ => return Err("usage: agent-devops-kit [--profile NAME] [profile | update | doctor | install | unregister | setup | renew SERVICE | approve ID | confluence-draft FILE ACTION ...]".into()),
+        _ => return Err("usage: agent-devops-kit [--profile NAME] [profile | policy | update | doctor | install | unregister | setup | renew SERVICE | approve ID | confluence-draft FILE ACTION ...]".into()),
     }
     Kit {
         tool_router: Kit::tool_router(),

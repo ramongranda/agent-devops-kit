@@ -206,6 +206,10 @@ fn new_connection(service: &str) -> Result<Connection> {
 
 pub async fn setup(renew: Option<&str>) -> Result<()> {
     eprintln!("Profile {}", crate::profile::current());
+    match crate::policy::current() {
+        Ok(policy) => eprintln!("Local write policy {policy}"),
+        Err(error) => eprintln!("{error}"),
+    }
     if !io::stdin().is_terminal() {
         return Err("private terminal required");
     }

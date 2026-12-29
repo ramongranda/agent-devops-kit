@@ -214,14 +214,22 @@ pub async fn run(args: &[String]) -> Result<bool> {
             "no services configured, run setup",
         ))
     }
+    let policy = crate::policy::current();
+    if let Err(e) = policy {
+        checks.push(Check::new("policy", "error", e));
+    }
+    let policy = policy.unwrap_or_default();
     let ok = !checks.iter().any(|c| c.status == "error");
     if json {
         println!(
             "{}",
-            serde_json::json!({"profile":crate::profile::current(),"ok":ok,"checks":checks})
+            serde_json::json!({"profile":crate::profile::current(),"policy":policy,"ok":ok,"checks":checks})
         )
     } else {
-        println!("Profile {}", crate::profile::current());
+        println!(
+            "Profile {} local policy {policy}",
+            crate::profile::current()
+        );
         for check in checks {
             println!("{:11} {:5} {}", check.name, check.status, check.detail)
         }

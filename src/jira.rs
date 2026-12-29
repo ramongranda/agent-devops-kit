@@ -208,6 +208,7 @@ impl Proposal {
     }
 
     pub async fn run(self) -> Result<String> {
+        crate::policy::require("jira")?;
         self.validate()?;
         let snapshot = Jira::connect()?.snapshot(&self).await?;
         let draft = Draft {
@@ -252,6 +253,7 @@ pub async fn approve(id: &str) -> Result<()> {
 
 impl Jira {
     async fn apply(&self, p: &Proposal, preview: &Value) -> Result<()> {
+        let _guard = crate::policy::permit("jira")?;
         let path = format!("issue/{}", p.issue);
         let (method, suffix, body, status) = match &p.change {
             Change::Edit {

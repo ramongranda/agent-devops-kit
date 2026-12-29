@@ -25,6 +25,7 @@ fn valid_id(service: &str, id: &str) -> bool {
 }
 
 pub fn save(service: &str, draft: &impl serde::Serialize) -> Result<String> {
+    let _guard = crate::policy::permit(service)?;
     let dir = directory()?.join(format!("{service}-drafts"));
     fs::create_dir_all(&dir).map_err(|_| "draft directory unavailable")?;
     for entry in fs::read_dir(&dir)
@@ -55,6 +56,7 @@ pub fn save(service: &str, draft: &impl serde::Serialize) -> Result<String> {
     Ok(id.into_owned())
 }
 pub fn consume<T: serde::de::DeserializeOwned>(service: &str, id: &str) -> Result<T> {
+    let _guard = crate::policy::permit(service)?;
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err("interactive terminal required");
     }

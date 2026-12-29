@@ -179,6 +179,7 @@ impl Proposal {
         Ok(())
     }
     pub async fn run(self) -> Result<String> {
+        crate::policy::require(SERVICE)?;
         self.validate()?;
         let binding = Site::connect()?.snapshot(&self.target).await?.binding;
         let doc = markdown::convert(&self.markdown, "preview")?;
@@ -232,6 +233,7 @@ pub async fn approve(id: &str) -> Result<()> {
         format!("{}\n\n{}", snapshot.previous, p.markdown)
     };
     let title = &snapshot.binding["title"];
+    let _guard = crate::policy::permit(SERVICE)?;
     let (page, version) = match p.target {
         Target::Create { space, parent, .. } => {
             // A page ID is required before uploading any attachments.
@@ -298,6 +300,7 @@ pub async fn approve(id: &str) -> Result<()> {
 }
 
 pub async fn from_file(path: &str, args: &[String]) -> Result<String> {
+    crate::policy::require(SERVICE)?;
     use std::io::Read;
     let target = match args {
         [action, space, title, rest @ ..] if action == "create" && rest.len() <= 1 => {

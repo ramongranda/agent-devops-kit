@@ -273,6 +273,7 @@ fn exercise(m: &mut Mcp, state: &api::Shared) {
     );
     assert_eq!(more["more_data"], false);
     assert_eq!(more["groups"][0]["text"], "warning: retry");
+    policies(m, state);
     wiki(m, state);
     jira(m, state);
     for entry in walkdir::WalkDir::new(dirs::home_dir().unwrap())
@@ -530,6 +531,12 @@ fn profiles(original: &mut Mcp, state: &api::Shared, server: &str) {
     );
     cli(&["--profile", "default", "doctor", "jira"], false);
     cli(&["doctor", "jenkins"], false);
+    assert!(cli(&["policy", "show"], true).contains("jira=read-only confluence=read-only"));
+    cli(&["policy", "set", "approval", "jira"], true);
+    assert!(
+        cli(&["--profile", "default", "policy", "show"], true)
+            .contains("jira=approval confluence=approval")
+    );
     let mut other = Mcp::start();
     let draft = other.call(
         "jira_preview",
@@ -571,4 +578,62 @@ fn profiles(original: &mut Mcp, state: &api::Shared, server: &str) {
     state.lock().unwrap().renewed = true;
     cli(&["doctor", "jira"], true);
     cli(&["--profile", "dev", "doctor", "jira"], false);
+}
+
+fn policies(m: &mut Mcp, state: &api::Shared) {
+    let set = |args: &[&str]| {
+        let out = Command::new(BIN)
+            .args(["policy", "set"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    let jira = json!({"issue":"ABC-1","change":{"action":"comment","body":"never sent"}});
+    let wiki = json!({"target":{"action":"append","page":7,"version":8},"markdown":"never sent"});
+    let denied = |m: &mut Mcp, name: &str, args: &Value| {
+        let v = m.send("tools/call", json!({"name":name,"arguments":args}));
+        assert_eq!(v["isError"], true);
+        assert!(v.to_string().contains("read-only profile policy"));
+    };
+    denied(m, "jira_preview", &jira);
+    denied(m, "confluence_preview", &wiki);
+    let output = Command::new(BIN)
+        .args(["confluence-draft", "missing.md", "append", "7", "8"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("read-only profile policy"));
+    let root = dirs::config_dir().unwrap().join("agent-devops-kit");
+    assert!(!root.join("jira-drafts").exists());
+    assert!(!root.join("confluence-drafts").exists());
+    set(&["approval", "jira"]);
+    denied(m, "confluence_preview", &wiki);
+    let d = m.call("jira_preview", jira);
+    set(&["read-only"]);
+    approve(&d, "", "read-only profile policy", || {});
+    set(&["approval", "jira"]);
+    approve(&d, "ABC-1", "read-only profile policy", || {
+        set(&["read-only", "jira"])
+    });
+    assert!(state.lock().unwrap().writes.is_empty());
+    set(&["approval", "confluence"]);
+    let d = m.call("confluence_preview", wiki);
+    let pages = state.lock().unwrap().pages.clone();
+    approve(&d, "PUBLISH", "read-only profile policy", || {
+        set(&["read-only"])
+    });
+    assert_eq!(state.lock().unwrap().pages, pages);
+    assert!(state.lock().unwrap().attachments.is_empty());
+    let out = Command::new(BIN)
+        .args(["doctor", "jira", "--json"])
+        .output()
+        .unwrap();
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        result["policy"],
+        json!({"jira":"read-only","confluence":"read-only"})
+    );
+    assert_eq!(result["ok"], true);
+    set(&["approval"]);
 }
