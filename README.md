@@ -1,6 +1,6 @@
 # Agent DevOps Kit
 
-Puente local de solo lectura en Rust para clientes MCP por stdio. Accede directamente por HTTPS a Jenkins, Jira y Confluence Server/Data Center, GitHub Actions y SonarQube Server. No requiere instalar MCP en los servidores.
+Puente local en Rust para clientes MCP por stdio. Accede directamente por HTTPS a Jenkins, Jira y Confluence Server/Data Center, GitHub Actions y SonarQube Server. No requiere instalar MCP en los servidores.
 
 ## Configuración
 
@@ -31,6 +31,32 @@ Configurar cada cliente con transporte stdio, ruta absoluta al binario instalado
 
 Devuelve estado de build, resumen de incidencia, metadatos de página, estado de ejecución o quality gate, respectivamente. Se limitan los campos y el texto. La herramienta `preview_log` solo procesa muestras sintéticas aportadas por el cliente. No enviar logs reales.
 
+## Jira Server y Data Center
+
+La herramienta `jira_search` acepta JQL y devuelve clave, resumen, estado y responsable. Por defecto devuelve diez incidencias y admite entre una y 25. Para continuar, usar `next_start` como nuevo `start`. Evitar datos sensibles en el filtro porque la búsqueda usa una URL GET.
+
+```json
+{"jql":"project = ABC AND resolution = Unresolved ORDER BY updated DESC","start":0,"limit":5}
+```
+
+Para consultar las transiciones disponibles, llamar a `jira_transitions` con `{"issue":"ABC-1"}`. Usar el ID de la transición, que puede diferir del ID del estado de destino.
+
+### Cambios con revisión local
+
+`jira_preview` prepara una propuesta por llamada. El cliente recibe el destino, la cuenta, los valores anteriores y nuevos y un identificador de aprobación. Ejemplos independientes en formato JSON Lines.
+
+```jsonl
+{"issue":"ABC-1","change":{"action":"edit","summary":"Actualizar índice","description":"Revisar el índice al publicar"}}
+{"issue":"ABC-1","change":{"action":"comment","body":"Validado en pruebas"}}
+{"issue":"ABC-1","change":{"action":"transition","id":"31"}}
+```
+
+MCP no ofrece una operación de envío. La persona responsable puede ejecutar `agent-devops-kit approve ID` en su terminal, sustituyendo ID por `approval_id`. Revisar el host, la cuenta y el cambio completo antes de escribir la clave de la tarea. Otra respuesta cancela la propuesta. Cada intento consume el borrador, que caduca en diez minutos. Los borradores incluyen el contenido propuesto en texto local bajo `jira-drafts` en el directorio de configuración. Se eliminan al consumirlos y se limpian los caducados al preparar otra propuesta.
+
+El puente vuelve a comprobar la tarea tras la confirmación. Existe una pequeña ventana de concurrencia entre la última lectura y la escritura. Ante un resultado incierto, consultar Jira antes de preparar otra propuesta. Las transiciones que requieran campos adicionales pueden ser rechazadas. Las cuentas necesitan los permisos de Jira correspondientes.
+
+La confirmación interactiva evita escrituras mediante MCP, pero un proceso con acceso a una terminal bajo la misma cuenta podría automatizarla. Para una separación estricta, limitar la cuenta de Jira a lectura o aislar al agente del entorno de aprobación.
+
 ## Consola de Jenkins
 
 Usar la herramienta MCP `jenkins_log` con un build concreto. Ejemplo para localizar fallos con una línea de contexto a cada lado.
@@ -49,7 +75,7 @@ El puente rechaza respuestas de más de 8 MiB y espera texto UTF-8. Omite línea
 
 ## Límites del prototipo
 
-El proceso local carga credenciales mediante la biblioteca AMK. Los clientes conectados pueden consultar los recursos que permitan esas cuentas mediante las operaciones expuestas. Usar solo clientes de confianza. Los datos devueltos pueden incluir texto sensible o instrucciones maliciosas. No se han validado instalaciones corporativas ni la ejecución nativa de Windows. El aislamiento del broker en otro proceso, la detección automática de caducidad, logs de GitHub Actions y ediciones de Jira siguen en el [plan](PLAN.md).
+El proceso local carga credenciales mediante la biblioteca AMK. Los clientes conectados pueden consultar los recursos que permitan esas cuentas mediante las operaciones expuestas. Usar solo clientes de confianza. Los datos devueltos pueden incluir texto sensible o instrucciones maliciosas. No se han validado instalaciones corporativas ni la ejecución nativa de Windows. El aislamiento del broker en otro proceso, la detección automática de caducidad y los logs de GitHub Actions siguen en el [plan](PLAN.md).
 
 ## Validación
 

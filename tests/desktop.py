@@ -29,7 +29,38 @@ routes = {
 }
 
 
+ticket = routes["rest/api/2/issue/ABC-1"]
+ticket["id"] = "100"
+ticket["fields"].update(updated="first", description=None, status=dict(name="Open", id="1"))
+routes["rest/api/2/issue/ABC-1/transitions"] = dict(transitions=[
+    dict(id="31", name="Close", to=dict(id="6", name="Done"))])
+routes["rest/api/2/search"] = dict(issues=[ticket], total=2)
+writes = []
+
+
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        assert self.headers["Authorization"] == "Bearer " + tokens["jira"]
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        writes.append((self.command, self.path, data))
+        ticket["fields"]["updated"] = str(len(writes))
+        root = "/jira/rest/api/2/issue/ABC-1"
+        if self.path == root + "/comment":
+            self.send_response(201)
+            self.end_headers()
+            self.wfile.write(json.dumps(dict(id="99", body=data["body"])).encode())
+            return
+        if self.path == root + "/transitions":
+            assert data == {"transition": {"id": "31"}}
+            ticket["fields"]["status"] = dict(id="6", name="Done")
+        else:
+            assert self.path == root and self.command == "PUT"
+            ticket["fields"].update(data["fields"])
+        self.send_response(204)
+        self.end_headers()
+
+    do_PUT = do_POST
+
     def do_GET(self):
         _, service, route = self.path.split("?", 1)[0].split("/", 2)
         token = tokens[service]
@@ -154,6 +185,41 @@ with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, t
     raw = call("tools/call", dict(name="jenkins_log", arguments=args), 11)
     chunk = json.loads(json.loads(raw)["result"]["content"][0]["text"])
     assert not chunk["more_data"] and chunk["groups"][0]["text"] == "warning: retry"
+    def jira(name, **args):
+        reply = json.loads(call("tools/call", dict(name="jira_" + name, arguments=args), 20))
+        assert not reply["result"].get("isError"), reply
+        return json.loads(reply["result"]["content"][0]["text"])
+
+    assert jira("search", jql="project = ABC", limit=1)["next_start"] == 1
+    assert jira("transitions", issue="ABC-1")[0]["id"] == "31"
+
+    def propose(**change):
+        return jira("preview", issue="ABC-1", change=change)["approval_id"]
+
+    def review(draft, answer="ABC-1", expected="Jira change verified", conflict=False):
+        child = pexpect.spawn(binary, ["approve", draft], encoding="utf8", timeout=10)
+        if answer:
+            child.expect_exact("Type ABC-1 to approve:")
+            if conflict:
+                ticket["fields"]["updated"] = "concurrent"
+            child.sendline(answer)
+        child.expect_exact(expected)
+        child.expect(pexpect.EOF)
+        child.close()
+        assert (child.exitstatus == 0) == (expected == "Jira change verified")
+
+    draft = propose(action="comment", body="cancel me")
+    review(draft, "no", "cancelled")
+    review(draft, None, "draft missing or consumed")
+    review(propose(action="edit", summary="old"), expected="issue or account changed", conflict=True)
+    assert not writes
+    review(propose(action="edit", summary="updated", description="new description"))
+    assert ticket["fields"]["summary"] == "updated"
+    draft = propose(action="comment", body="sample comment")
+    review(draft)
+    review(draft, None, "draft missing or consumed")
+    review(propose(action="transition", id="31"))
+    assert len(writes) == 3 and writes[1][2]["body"] == "sample comment"
     proc.stdin.close()
     assert proc.wait(timeout=5) == 0
-print("PASS: five enrollments, reuse, single rotation and five MCP reads and progressive Jenkins logs")
+print("PASS: five enrollments, reuse, single rotation and five MCP reads and progressive Jenkins logs, Jira search and approvals")

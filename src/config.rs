@@ -17,7 +17,7 @@ pub struct Connection {
     pub user: String,
 }
 
-fn directory() -> Result<PathBuf> {
+pub fn directory() -> Result<PathBuf> {
     Ok(dirs::config_dir()
         .ok_or("config directory unavailable")?
         .join("agent-devops-kit"))
@@ -37,7 +37,7 @@ fn normalize(input: &str) -> Result<String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
-fn ask(label: &str) -> Result<String> {
+pub fn ask(label: &str) -> Result<String> {
     eprint!("{label} ");
     io::stderr().flush().map_err(|_| "terminal unavailable")?;
     let mut line = String::new();
@@ -97,13 +97,17 @@ impl Connection {
         } else {
             req.bearer_auth(token)
         };
-        let mut response = req.send().await.map_err(|_| "connection or TLS failed")?;
+        let response = req.send().await.map_err(|_| "connection or TLS failed")?;
         match response.status().as_u16() {
             200 => (),
             401 | 403 => return Err("access denied, check permissions or SSO"),
             429 => return Err("rate limited"),
             _ => return Err("unexpected API status, check host and base path"),
         }
+        Self::decode(response).await
+    }
+
+    pub async fn decode(mut response: reqwest::Response) -> Result<Value> {
         let mut data = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| "response interrupted")? {
             if data.len() + chunk.len() > 512 * 1024 {
