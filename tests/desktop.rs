@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 #[path = "common/api.rs"]
 mod api;
+#[path = "common/budget.rs"]
+mod budget;
 mod common;
 use common::{BIN, Mcp};
 use expectrl::{Eof, Expect, Session, process::Termios, session::OsSession};
@@ -221,6 +223,7 @@ fn exercise(m: &mut Mcp, state: &api::Shared) {
         step["groups"],
         json!([{"before":"[redacted]","after":"[redacted]","line":2,"text":"##[error]compile","count":2}])
     );
+    assert_eq!(step["redacted_lines"], 2);
     assert!(!step.to_string().contains("private-test"));
     let job = m.call(
         "github_log",
@@ -261,6 +264,7 @@ fn exercise(m: &mut Mcp, state: &api::Shared) {
         log["groups"],
         json!([{"line":10002,"text":"ERROR compile","count":2,"before":"[redacted]","after":"[redacted]"}])
     );
+    assert_eq!(log["redacted_lines"], 2);
     assert_eq!(log["next_start"], 41000);
     assert_eq!(log["more_data"], true);
     let rejected = m.send(
@@ -274,6 +278,7 @@ fn exercise(m: &mut Mcp, state: &api::Shared) {
     );
     assert_eq!(more["more_data"], false);
     assert_eq!(more["groups"][0]["text"], "warning: retry");
+    budget::check(m, state);
     cache_reads(m, state);
     policies(m, state);
     wiki(m, state);

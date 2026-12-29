@@ -405,11 +405,13 @@ Por defecto busca error, fail, exception, fatal y panic. Para buscar otro texto,
 2. Si `more_data` es verdadero, usar `next_start` como nuevo `start` y reiniciar `skip` en cero. Esperar antes de repetir si el desplazamiento no cambió. El proceso conserva los últimos 128 desplazamientos emitidos para builds en curso. Al reiniciar, comenzar en cero.
 3. Si `truncated` es verdadero se alcanzó el límite de 4096 grupos distintos. Acotar la búsqueda con `contains` antes de avanzar.
 
+En Jenkins y GitHub Actions, `redacted_lines` cuenta las líneas ocultas por posibles secretos y `oversized_lines` las descartadas por longitud. Solo aparecen cuando superan cero. Se refieren al fragmento analizado y se repiten al paginar con `skip`. No sumarlos entre páginas del mismo fragmento. Los marcadores de omisión se conservan en el contexto y se excluyen de la búsqueda.
+
 El puente rechaza respuestas de más de 8 MiB y espera texto UTF-8. Omite líneas de más de 8192 bytes y acorta cada extracto a 240 bytes. Oculta líneas con el token configurado o indicios de secretos antes de buscar. Este filtro puede ocultar coincidencias y dejar pasar datos sensibles. Mantener el enmascarado de credenciales en Jenkins y habilitar solo builds aptos para compartir con el cliente de IA.
 
 ## Límites del prototipo
 
-El proceso local carga credenciales mediante la biblioteca AMK. Los clientes conectados pueden consultar los recursos que permitan esas cuentas mediante las operaciones expuestas. Usar solo clientes de confianza. Los datos devueltos pueden incluir texto sensible o instrucciones maliciosas. No se han validado instalaciones corporativas ni la ejecución nativa de Windows. El aislamiento del broker en otro proceso y la detección automática de caducidad siguen en el [plan](PLAN.md).
+El proceso local carga credenciales mediante la biblioteca AMK. Los clientes conectados pueden consultar los recursos que permitan esas cuentas mediante las operaciones expuestas. Usar solo clientes de confianza. Los datos devueltos pueden incluir texto sensible o instrucciones maliciosas. GitHub Actions prueba los binarios en Linux y Windows. Falta validar las instalaciones corporativas. El aislamiento del broker en otro proceso y la detección automática de caducidad siguen en el [plan](PLAN.md).
 
 ## Validación
 
@@ -423,6 +425,17 @@ La prueba MCP por stdio se ejecuta con `cargo test`. En Linux, la siguiente prue
 ```sh
 cargo test --locked --test desktop -- --ignored
 ```
+
+### Medición de tokens en logs
+
+La prueba de escritorio ejecuta [seis casos sintéticos](tests/common/budget.rs) mediante MCP y HTTPS local. Cada log contiene 2000 líneas con 40 errores repartidos entre 1, 8 o 19 mensajes distintos. Se verifica el texto, la primera línea y el recuento de cada fallo. La prueba exige una reducción mediana de al menos el 70 % por servicio.
+
+| Servicio | Tokens del log completo | 1 grupo | 8 grupos | 19 grupos | Reducción mediana |
+|---|---:|---:|---:|---:|---:|
+| Jenkins | 16 900 | 322 | 666 | 1240 | 96,1 % |
+| GitHub Actions | 48 900 | 318 | 658 | 1224 | 98,7 % |
+
+Resultados locales de v0.6.0 con `o200k_base` mediante `tiktoken-rs`, dependencia exclusiva de pruebas en Linux. Se compara el texto completo con la suma del esquema de la herramienta utilizada una vez, los parámetros de cada llamada y sus resultados MCP serializados en JSON con contexto. Se recorren todas las páginas (1, 2 y 4 llamadas). GitHub Actions incluye marcas de tiempo en el original. Se excluyen el envoltorio JSON-RPC, las demás herramientas y la conversación. La reducción depende del contenido y del tokenizador. Cada página vuelve a descargar el log. La tabla mide contexto, sin estimar tráfico de red ni facturación.
 
 ## Publicar una versión
 

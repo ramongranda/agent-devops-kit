@@ -1,6 +1,6 @@
 [package]
 name = "agent-devops-kit"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 
 [dependencies]
@@ -31,3 +31,4 @@ jsonc-parser = {version = "0.35", features = ["cst", "serde_json"]}
 expectrl = "0.8"
 tiny_http = { version = "0.12.2", features = ["ssl-rustls"] }
 rcgen = "0.13"
+tiktoken-rs = "0.12.1"

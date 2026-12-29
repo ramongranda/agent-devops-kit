@@ -4,6 +4,7 @@ use tiny_http::{Header, Request, Response};
 
 pub struct State {
     pub renewed: bool,
+    pub sample: String,
     pub jira_reads: usize,
     pub page_bodies: usize,
     pub page_checks: usize,
@@ -18,6 +19,7 @@ pub type Shared = Arc<Mutex<State>>;
 pub fn new() -> Shared {
     Arc::new(Mutex::new(State {
         renewed: false,
+        sample: String::new(),
         jira_reads: 0,
         page_bodies: 0,
         page_checks: 0,
@@ -61,6 +63,16 @@ pub fn handle(mut r: Request, state: &Shared) {
     let body = || serde_json::from_slice::<Value>(&raw).unwrap();
     let mut status = 200;
     let v = match (method.as_str(), path) {
+        ("GET", "/github/repos/org/demo/actions/jobs/99/logs") => {
+            return r.respond(Response::from_string(s.sample.clone())).unwrap();
+        }
+        ("GET", "/jenkins/job/demo/99/logText/progressiveText") => {
+            return r
+                .respond(Response::from_string(s.sample.clone()).with_header(
+                    Header::from_bytes("X-Text-Size", s.sample.len().to_string()).unwrap(),
+                ))
+                .unwrap();
+        }
         ("GET", "/jenkins/api/json") if url.ends_with("?tree=mode") => json!({"mode":"NORMAL"}),
         ("GET", "/jira/rest/api/2/mypermissions") => json!({"permissions":{
             "BROWSE_PROJECTS":{"havePermission":true},

@@ -43,16 +43,20 @@ static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
 ).unwrap()
 });
 
-fn clean(line: &str, token: &str) -> String {
+enum Omission {
+    Sensitive,
+    Long,
+}
+fn clean(line: &str, token: &str) -> (String, Option<Omission>) {
     if line.len() > 8192 {
-        return "[long line omitted]".into();
+        return ("[long line omitted]".into(), Some(Omission::Long));
     }
     let stripped = ANSI.replace_all(line, "");
     let plain: String = stripped.chars().filter(|c| !c.is_control()).collect();
     if plain.contains(token) || SENSITIVE.is_match(&plain) {
-        return "[redacted]".into();
+        return ("[redacted]".into(), Some(Omission::Sensitive));
     }
-    plain
+    (plain, None)
 }
 
 fn excerpt(plain: &str) -> String {
@@ -135,8 +139,18 @@ impl Filter {
         let mut previous = None;
         let mut scanned = 0;
         let mut truncated = false;
-        while let Some(line) = lines.next() {
+        let mut redacted = 0;
+        let mut oversized = 0;
+        while let Some((line, omitted)) = lines.next() {
             scanned += 1;
+            if let Some(reason) = omitted {
+                match reason {
+                    Omission::Sensitive => redacted += 1,
+                    Omission::Long => oversized += 1,
+                }
+                previous = self.context.then_some(line);
+                continue;
+            }
             let lower = line.to_ascii_lowercase();
             let matches = filter.as_ref().map_or_else(
                 || {
@@ -159,7 +173,7 @@ impl Filter {
                         let mut item = json!({"line":scanned,"text":excerpt(&line)});
                         if self.context {
                             item["before"] = json!(previous);
-                            item["after"] = json!(lines.peek().map(|s| excerpt(s)));
+                            item["after"] = json!(lines.peek().map(|(s, _)| excerpt(s)));
                         }
                         groups.push(item);
                     }
@@ -171,8 +185,15 @@ impl Filter {
             item["count"] = json!(count)
         }
         let next = self.skip.saturating_add(groups.len());
-        json!({"scanned":scanned,"groups":groups,"truncated":truncated,
-            "next_skip":(next<seen.len()).then_some(next)})
+        let mut result = json!({"scanned":scanned,"groups":groups,"truncated":truncated,
+            "next_skip":(next<seen.len()).then_some(next)});
+        if redacted > 0 {
+            result["redacted_lines"] = json!(redacted);
+        }
+        if oversized > 0 {
+            result["oversized_lines"] = json!(oversized);
+        }
+        result
     }
 }
 
@@ -196,6 +217,19 @@ mod tests {
         assert_eq!(
             result["groups"][0],
             json!({"line":2,"text":"ERROR build","before":"[redacted]","after":"[redacted]","count":2})
+        );
+    }
+    #[test]
+    fn omissions_are_not_matches() {
+        let mut q = search();
+        q.contains = Some("redacted".into());
+        let text = format!("password=x\n{}\n[redacted]\nsecret=x", "x".repeat(8193));
+        let result = q.summary(&text, "dummy", false);
+        assert_eq!(result["oversized_lines"], 1);
+        assert_eq!(result["redacted_lines"], 2);
+        assert_eq!(
+            result["groups"],
+            json!([{"line":3,"text":"[redacted]","before":"[long line omitted]","after":"[redacted]","count":1}])
         );
     }
     #[test]
