@@ -24,7 +24,7 @@ pub enum Read {
         project: String,
     },
 }
-fn segment(s: &str) -> Result<&str> {
+pub(crate) fn segment(s: &str) -> Result<&str> {
     if s.is_empty()
         || matches!(s, "." | "..")
         || !s

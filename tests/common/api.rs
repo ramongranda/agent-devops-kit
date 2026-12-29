@@ -26,6 +26,13 @@ pub fn handle(mut r: Request, state: &Shared) {
     let mut s = state.lock().unwrap();
     let url = r.url().to_string();
     let path = url.split('?').next().unwrap();
+    if path == "/download" {
+        assert_eq!(url, "/download?sig=private-test");
+        assert!(!r.headers().iter().any(|h| h.field.equiv("Authorization")
+            || h.field.equiv("Cookie")
+            || h.field.equiv("Referer")));
+        return r.respond(Response::from_string("password=hidden\n2026-01-01T10:00:00.001Z ##[error]compile\nfixture-github\n2026-01-01T10:00:02.201Z ##[error]compile\n")).unwrap();
+    }
     let service = path.split('/').nth(1).unwrap();
     let auth = match service {
         "jenkins" => "Basic YWxpY2U6Zml4dHVyZS1qZW5raW5z".into(),
@@ -46,6 +53,41 @@ pub fn handle(mut r: Request, state: &Shared) {
     let body = || serde_json::from_slice::<Value>(&raw).unwrap();
     let mut status = 200;
     let v = match (method.as_str(), path) {
+        ("GET", "/github/repos/org/demo/actions/runs") => {
+            assert!(
+                url.contains("branch=release%2Fv1")
+                    && url.contains("head_sha=aaaa")
+                    && url.contains("page=1")
+            );
+            json!({"total_count":11,"workflow_runs":[{"id":9,"name":"Build","head_branch":"release/v1","conclusion":"failure"}]})
+        }
+        ("GET", "/github/repos/org/demo/actions/runs/9/jobs") => json!({"total_count":2,"jobs":[
+            {"id":22,"name":"Linux","conclusion":"failure","steps":[{"number":1,"conclusion":"success"},{"number":2,"name":"Compile","conclusion":"failure"}]},
+            {"id":23,"name":"Windows","conclusion":"success"}
+        ]}),
+        ("GET", "/github/repos/org/demo/actions/jobs/22/steps/2/logs") => {
+            return r
+                .respond(Response::empty(302).with_header(
+                    Header::from_bytes("Location", "/download?sig=private-test").unwrap(),
+                ))
+                .unwrap();
+        }
+        ("GET", "/github/repos/org/demo/actions/jobs/22/logs") => {
+            return r.respond(Response::from_string("warning: test\n")).unwrap();
+        }
+        ("GET", "/github/repos/org/demo/actions/jobs/24/logs") => {
+            return r
+                .respond(
+                    Response::empty(302).with_header(
+                        Header::from_bytes(
+                            "Location",
+                            "https://untrusted.invalid/?sig=private-test",
+                        )
+                        .unwrap(),
+                    ),
+                )
+                .unwrap();
+        }
         ("GET", "/jenkins/whoAmI/api/json") => json!({"authenticated":true,"name":"alice"}),
         ("GET", "/jira/rest/api/2/myself") => json!({"name":"alice"}),
         ("GET", "/github/user") => json!({"login":"alice"}),

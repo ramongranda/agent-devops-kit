@@ -20,6 +20,12 @@ pub struct Search {
     /// Jenkins next_start from the preceding response. Defaults to zero.
     #[serde(default)]
     start: u64,
+    #[serde(flatten)]
+    options: Filter,
+}
+
+#[derive(Default, serde::Deserialize, schemars::JsonSchema)]
+pub struct Filter {
     /// Optional literal ASCII case-insensitive substring.
     contains: Option<String>,
     /// Number of distinct matches to skip in this chunk.
@@ -57,8 +63,8 @@ fn excerpt(plain: &str) -> String {
     }
 }
 
-impl Search {
-    pub async fn run(self) -> Result<String> {
+impl Filter {
+    pub fn validate(&self) -> Result<()> {
         if self
             .contains
             .as_ref()
@@ -66,6 +72,12 @@ impl Search {
         {
             return Err("filter must contain 1 to 128 bytes");
         }
+        Ok(())
+    }
+}
+impl Search {
+    pub async fn run(self) -> Result<String> {
+        self.options.validate()?;
         let c = Connection::load("jenkins")?.ok_or("configure Jenkins first")?;
         if self.job.len() > 1024 {
             return Err("job path too long");
@@ -91,18 +103,35 @@ impl Search {
             }
             offsets.push_back(cursor(chunk.next));
         }
-        let mut result = self.summary(&chunk.text, &token);
+        let mut result = self.options.summary(&chunk.text, &token, false);
+        result["start"] = json!(self.start);
         result["next_start"] = json!(chunk.next);
         result["more_data"] = json!(chunk.more);
         Ok(result.to_string())
     }
-
-    fn summary(&self, text: &str, token: &str) -> Value {
+}
+impl Filter {
+    pub fn summary(&self, text: &str, token: &str, actions: bool) -> Value {
+        static TIME: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ").unwrap()
+        });
         let filter = self.contains.as_ref().map(|s| s.to_ascii_lowercase());
         let mut seen = HashMap::new();
         let mut groups = Vec::<Value>::new();
         let mut counts = [0usize; 6];
-        let mut lines = text.lines().map(|s| clean(s, token)).peekable();
+        let mut lines = text
+            .lines()
+            .map(|s| {
+                clean(
+                    if actions {
+                        TIME.find(s).map_or(s, |m| &s[m.end()..])
+                    } else {
+                        s
+                    },
+                    token,
+                )
+            })
+            .peekable();
         let mut previous = None;
         let mut scanned = 0;
         let mut truncated = false;
@@ -142,7 +171,7 @@ impl Search {
             item["count"] = json!(count)
         }
         let next = self.skip.saturating_add(groups.len());
-        json!({"start":self.start,"scanned":scanned,"groups":groups,"truncated":truncated,
+        json!({"scanned":scanned,"groups":groups,"truncated":truncated,
             "next_skip":(next<seen.len()).then_some(next)})
     }
 }
@@ -150,11 +179,8 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn search() -> Search {
-        Search {
-            job: "test".into(),
-            build: 1,
-            start: 0,
+    fn search() -> Filter {
+        Filter {
             contains: None,
             skip: 0,
             context: true,
@@ -165,6 +191,7 @@ mod tests {
         let result = search().summary(
             "password=hidden\n\x1b[31mERROR build\x1b[0m\nabc123\nERROR build",
             "abc123",
+            false,
         );
         assert_eq!(
             result["groups"][0],
@@ -176,9 +203,9 @@ mod tests {
         let text = (0..8).map(|i| format!("Warning {i}\n")).collect::<String>();
         let mut q = search();
         q.contains = Some("warn".into());
-        assert_eq!(q.summary(&text, "dummy")["next_skip"], 6);
+        assert_eq!(q.summary(&text, "dummy", false)["next_skip"], 6);
         q.skip = 6;
-        let v = q.summary(&text, "dummy");
+        let v = q.summary(&text, "dummy", false);
         assert_eq!(v["groups"][0]["line"], 7);
         assert!(v["next_skip"].is_null());
     }

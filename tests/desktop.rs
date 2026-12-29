@@ -143,6 +143,38 @@ fn desktop() {
 }
 
 fn exercise(m: &mut Mcp, state: &api::Shared) {
+    let runs = m.call(
+        "github_runs",
+        json!({"owner":"org","repo":"demo","branch":"release/v1","head_sha":"a".repeat(40)}),
+    );
+    assert_eq!(runs["runs"][0]["run"], 9);
+    assert_eq!(runs["next_page"], 2);
+    let jobs = m.call(
+        "github_jobs",
+        json!({"owner":"org","repo":"demo","run":9,"failures_only":true}),
+    );
+    assert_eq!(jobs["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(jobs["jobs"][0]["failed_steps"][0]["step"], 2);
+    let step = m.call(
+        "github_log",
+        json!({"owner":"org","repo":"demo","job":22,"step":2,"context":true}),
+    );
+    assert_eq!(
+        step["groups"],
+        json!([{"before":"[redacted]","after":"[redacted]","line":2,"text":"##[error]compile","count":2}])
+    );
+    assert!(!step.to_string().contains("private-test"));
+    let job = m.call(
+        "github_log",
+        json!({"owner":"org","repo":"demo","job":22,"contains":"warning"}),
+    );
+    assert_eq!(job["groups"][0]["text"], "warning: test");
+    let refused = m.send(
+        "tools/call",
+        json!({"name":"github_log","arguments":{"owner":"org","repo":"demo","job":24}}),
+    );
+    assert!(refused.to_string().contains("unapproved download origin"));
+    assert!(!refused.to_string().contains("private-test"));
     for (request, expected) in [
         (
             json!({"service":"jenkins","job":"team/demo","build":3}),

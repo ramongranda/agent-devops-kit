@@ -131,6 +131,32 @@ El puente vuelve a comprobar la tarea tras la confirmación. Existe una pequeña
 
 La confirmación interactiva evita escrituras mediante MCP, pero un proceso con acceso a una terminal bajo la misma cuenta podría automatizarla. Para una separación estricta, limitar la cuenta de Jira a lectura o aislar al agente del entorno de aprobación.
 
+## GitHub Actions
+
+Configurar `github` con acceso de lectura a Actions en los repositorios necesarios. La base admite GitHub Enterprise con prefijo de instalación. Para investigar un fallo, usar estas herramientas MCP en orden.
+
+1. `github_runs` busca ejecuciones. Los filtros `branch` y `head_sha` son opcionales. El SHA debe tener 40 dígitos hexadecimales.
+
+   ```json
+   {"owner":"org","repo":"demo","branch":"release/v1"}
+   ```
+
+2. `github_jobs` recibe un ID de ejecución y devuelve los jobs con sus pasos fallidos. Se muestran hasta ocho pasos por job. Si `more_failures` es verdadero, consultar el log del job completo.
+
+   ```json
+   {"owner":"org","repo":"demo","run":9,"failures_only":true}
+   ```
+
+3. `github_log` descarga y resume el log de un paso. Para leer todo el job o si la instalación no admite [logs por paso](https://docs.github.com/en/rest/actions/workflow-jobs), omitir `step`.
+
+   ```json
+   {"owner":"org","repo":"demo","job":22,"step":2,"context":true}
+   ```
+
+Las listas usan páginas de diez registros. Continuar con `page` igual a `next_page`, incluso si el filtro de fallos dejó vacía la página actual. Los logs usan los filtros y límites de Jenkins, incluidos `contains`, `context` y `skip`. La agrupación ignora marcas de tiempo UTC al comienzo de las líneas. Cada consulta descarga de nuevo el texto solicitado, con un límite de 8 MiB. El filtrado de secretos es parcial.
+
+El puente admite una única redirección HTTPS para descargar el archivo firmado. La segunda solicitud no envía el token, cookies ni la cabecera Referer. Se acepta el origen de la API. Para `api.github.com` también se aceptan subdominios de `blob.core.windows.net` y `actions.githubusercontent.com` por el puerto estándar. Si GitHub Enterprise usa otro almacenamiento, configurar `ADK_ACTIONS_LOG_ORIGINS` en el entorno del servidor MCP con los orígenes HTTPS de confianza separados por comas, por ejemplo `https://files.example.org,https://logs.example.org:8443`. No incluir rutas, credenciales ni enlaces firmados.
+
 ## Consola de Jenkins
 
 Usar la herramienta MCP `jenkins_log` con un build concreto. Ejemplo para localizar fallos con una línea de contexto a cada lado.
@@ -149,7 +175,7 @@ El puente rechaza respuestas de más de 8 MiB y espera texto UTF-8. Omite línea
 
 ## Límites del prototipo
 
-El proceso local carga credenciales mediante la biblioteca AMK. Los clientes conectados pueden consultar los recursos que permitan esas cuentas mediante las operaciones expuestas. Usar solo clientes de confianza. Los datos devueltos pueden incluir texto sensible o instrucciones maliciosas. No se han validado instalaciones corporativas ni la ejecución nativa de Windows. El aislamiento del broker en otro proceso, la detección automática de caducidad y los logs de GitHub Actions siguen en el [plan](PLAN.md).
+El proceso local carga credenciales mediante la biblioteca AMK. Los clientes conectados pueden consultar los recursos que permitan esas cuentas mediante las operaciones expuestas. Usar solo clientes de confianza. Los datos devueltos pueden incluir texto sensible o instrucciones maliciosas. No se han validado instalaciones corporativas ni la ejecución nativa de Windows. El aislamiento del broker en otro proceso y la detección automática de caducidad siguen en el [plan](PLAN.md).
 
 ## Validación
 

@@ -4,6 +4,39 @@ use serde_json::json;
 fn stdio() {
     let mut m = common::Mcp::start();
     let tools = m.send("tools/list", json!({}));
+    for (name, fields) in [
+        (
+            "github_runs",
+            &["owner", "repo", "head_sha", "branch", "page"][..],
+        ),
+        (
+            "github_jobs",
+            &["owner", "repo", "run", "failures_only"][..],
+        ),
+        (
+            "github_log",
+            &[
+                "owner", "repo", "job", "step", "context", "contains", "skip",
+            ][..],
+        ),
+        (
+            "jenkins_log",
+            &["job", "build", "start", "context", "contains", "skip"][..],
+        ),
+    ] {
+        let tool = tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap();
+        for field in fields {
+            assert!(
+                tool["inputSchema"]["properties"].get(*field).is_some(),
+                "{name} missing {field}"
+            );
+        }
+    }
     let mut names: Vec<_> = tools["tools"]
         .as_array()
         .unwrap()
@@ -18,6 +51,9 @@ fn stdio() {
             "confluence_preview",
             "confluence_search",
             "devops_read",
+            "github_jobs",
+            "github_log",
+            "github_runs",
             "jenkins_log",
             "jira_preview",
             "jira_search",
