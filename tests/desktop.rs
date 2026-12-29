@@ -192,6 +192,7 @@ fn desktop() {
     setup(&endpoint, false);
     let mut m = Mcp::start();
     exercise(&mut m, &state);
+    profiles(&mut m, &state, &endpoint);
     m.close();
     daemon.kill().unwrap();
     daemon.wait().unwrap();
@@ -487,4 +488,87 @@ fn sonar(m: &mut Mcp) {
     );
     assert!(last["next_page"].is_null());
     assert_eq!(last["issues"][0]["type"], "VULNERABILITY");
+}
+
+fn profiles(original: &mut Mcp, state: &api::Shared, server: &str) {
+    let cli = |args: &[&str], ok: bool| {
+        let out = Command::new(BIN).args(args).output().unwrap();
+        assert_eq!(out.status.success(), ok, "{args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(cli(&["profile", "current"], true).trim(), "default");
+    cli(&["profile", "use", "missing"], false);
+    let root = dirs::config_dir().unwrap().join("agent-devops-kit");
+    let dev = root.join("profiles/dev");
+    fs::create_dir_all(&dev).unwrap();
+    // A copy of the exact host configuration must not unlock the original token.
+    fs::copy(root.join("jira.json"), dev.join("jira.json")).unwrap();
+    let report = cli(&["--profile", "dev", "doctor", "jira", "--json"], false);
+    assert!(report.contains("AMK: run setup"));
+    fs::remove_file(dev.join("jira.json")).unwrap();
+    state.lock().unwrap().renewed = false;
+    let mut p = terminal(&["--profile", "dev", "setup"]);
+    for service in SERVICES {
+        p.expect(format!("Configure {service}?")).unwrap();
+        if matches!(service, "jira" | "confluence") {
+            p.send_line("y").unwrap();
+            p.expect("HTTPS").unwrap();
+            p.send_line(format!("https://{server}/{service}")).unwrap();
+            password(&mut p, &format!("fixture-{service}"));
+            p.expect(format!("{service}: verified")).unwrap();
+        } else {
+            p.send_line("n").unwrap()
+        }
+    }
+    p.expect(Eof).unwrap();
+    assert!(cli(&["profile", "list"], true).contains("* default"));
+    cli(&["profile", "use", "dev"], true);
+    let report = cli(&["doctor", "jira", "--json"], true);
+    assert_eq!(
+        serde_json::from_str::<Value>(&report).unwrap()["profile"],
+        "dev"
+    );
+    cli(&["--profile", "default", "doctor", "jira"], false);
+    cli(&["doctor", "jenkins"], false);
+    let mut other = Mcp::start();
+    let draft = other.call(
+        "jira_preview",
+        json!({"issue":"ABC-1","change":{"action":"comment","body":"dev draft"}}),
+    );
+    assert_eq!(draft["profile"], "dev");
+    // The test PUT only stores body.storage. Supply the rendered view for the new reader.
+    state.lock().unwrap().pages["7"]["body"]["view"] = json!({"value":"<p>Rendered page</p>"});
+    let page = other.call("confluence_page", json!({"page":7}));
+    let original_page = original.call("confluence_page", json!({"page":7}));
+    let id = page["amk"].as_str().unwrap();
+    assert!(id.starts_with("Projects/Confluence/dev-"));
+    assert_eq!(
+        id.replace("Confluence/dev-", "Confluence/"),
+        original_page["amk"].as_str().unwrap()
+    );
+    assert!(
+        dirs::home_dir()
+            .unwrap()
+            .join("Obsidian/SharedAgentMemory")
+            .join(id)
+            .is_file()
+    );
+
+    cli(&["profile", "use", "default"], true);
+    approve(&draft, "", "draft missing or consumed", || {});
+    let file = draft["approval_id"].as_str().unwrap();
+    let path = root.join("jira-drafts").join(file);
+    fs::copy(dev.join("jira-drafts").join(file), &path).unwrap();
+    approve(&draft, "", "draft belongs to another profile", || {});
+    assert!(path.exists());
+    let mut p = terminal(&["--profile", "dev", "approve", file]);
+    p.expect("Profile dev").unwrap();
+    p.expect("to approve:").unwrap();
+    p.send_line("no").unwrap();
+    p.expect("cancelled").unwrap();
+    p.expect(Eof).unwrap();
+    other.close();
+    state.lock().unwrap().renewed = true;
+    cli(&["doctor", "jira"], true);
+    cli(&["--profile", "dev", "doctor", "jira"], false);
 }

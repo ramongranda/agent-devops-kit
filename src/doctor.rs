@@ -216,8 +216,12 @@ pub async fn run(args: &[String]) -> Result<bool> {
     }
     let ok = !checks.iter().any(|c| c.status == "error");
     if json {
-        println!("{}", serde_json::json!({"ok":ok,"checks":checks}))
+        println!(
+            "{}",
+            serde_json::json!({"profile":crate::profile::current(),"ok":ok,"checks":checks})
+        )
     } else {
+        println!("Profile {}", crate::profile::current());
         for check in checks {
             println!("{:11} {:5} {}", check.name, check.status, check.detail)
         }

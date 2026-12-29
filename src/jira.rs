@@ -216,7 +216,7 @@ impl Proposal {
             binding: binding(&snapshot),
         };
         let id = drafts::save("jira", &draft)?;
-        Ok(json!({"preview":snapshot,"expires_seconds":TTL,"approval_id":id}).to_string())
+        Ok(json!({"profile":crate::profile::current(),"preview":snapshot,"expires_seconds":TTL,"approval_id":id}).to_string())
     }
 }
 

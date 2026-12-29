@@ -8,6 +8,7 @@ mod install;
 mod jira;
 mod log;
 mod markdown;
+mod profile;
 mod publish;
 mod read;
 mod sonar;
@@ -199,6 +200,10 @@ impl Kit {
 impl rmcp::ServerHandler for Kit {
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
+            instructions: Some(format!(
+                "DevOps profile {}. Use the same profile for approvals.",
+                profile::current()
+            )),
             capabilities: ServerCapabilities::builder().enable_tools().build(),
             ..Default::default()
         }
@@ -208,19 +213,24 @@ impl rmcp::ServerHandler for Kit {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
-        [] => (),
+        [cmd, rest @ ..] if cmd == "profile" => return Ok(profile::manage(rest)?),
         [cmd] if cmd == "--version" || cmd == "-V" => {
             println!("agent-devops-kit {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
         [cmd, rest @ ..] if cmd == "update" => return Ok(update::run(rest).await?),
+        [cmd, rest @ ..] if cmd == "unregister" => return Ok(install::run(rest, true).await?),
+        _ => (),
+    }
+    match profile::select(&args)? {
+        [] => (),
         [cmd, rest @ ..] if cmd == "doctor" => {
             if !doctor::run(rest).await? {
                 std::process::exit(1);
             }
             return Ok(());
         }
-        [cmd,rest @ ..] if cmd=="install" || cmd=="unregister"=>return Ok(install::run(rest,cmd=="unregister").await?),
+        [cmd,rest @ ..] if cmd=="install"=>return Ok(install::run(rest,false).await?),
         [cmd,path,args @ ..] if cmd=="confluence-draft"=>{println!("{}",publish::from_file(path,args).await?);return Ok(())},
         [cmd, id] if cmd == "approve" && id.starts_with("confluence-") => {
             return Ok(publish::approve(id).await?);
@@ -228,7 +238,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, id] if cmd == "approve" => return Ok(jira::approve(id).await?),
         [cmd] if cmd == "setup" => return Ok(config::setup(None).await?),
         [cmd, service] if cmd == "renew" => return Ok(config::setup(Some(service)).await?),
-        _ => return Err("usage: agent-devops-kit [update | doctor | install | unregister | setup | renew SERVICE | approve ID | confluence-draft FILE ACTION ...]".into()),
+        _ => return Err("usage: agent-devops-kit [--profile NAME] [profile | update | doctor | install | unregister | setup | renew SERVICE | approve ID | confluence-draft FILE ACTION ...]".into()),
     }
     Kit {
         tool_router: Kit::tool_router(),

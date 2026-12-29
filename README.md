@@ -84,9 +84,31 @@ agent-devops-kit unregister copilot
 
 Responder `y` para activar cada servicio. Indicar la URL HTTPS de confianza con su ruta de instalación, por ejemplo `https://intranet.example.org/jira`. Para GitHub usar la base de la API, como `https://api.github.com` o `https://git.example.org/api/v3`. Jenkins pide el identificador de usuario y el API token. Los demás usan tokens Bearer. Utilizar cuentas de mínimo privilegio. La comprobación de identidad no garantiza acceso a todos los recursos.
 
-[AMK Vault](https://github.com/ramongranda/agent-memory-kit/tree/050852511194423f992acbfae74f4a9fa514ee0a/crates/amk-vault) captura el token sin eco. El asistente comprueba la identidad antes de guardarlo. Cada cliente local reutiliza la misma entrada con el mismo usuario del sistema y configuración. Los archivos JSON en el directorio de configuración de usuario bajo `agent-devops-kit` contienen la URL y el usuario de Jenkins. Hay un único perfil y una cuenta por servicio. Cambiar de destino conserva la entrada anterior en el llavero.
+[AMK Vault](https://github.com/ramongranda/agent-memory-kit/tree/050852511194423f992acbfae74f4a9fa514ee0a/crates/amk-vault) captura el token sin eco. El asistente comprueba la identidad antes de guardarlo. Cada cliente local reutiliza la misma entrada con el mismo usuario del sistema y configuración. Los archivos JSON en el directorio de configuración de usuario bajo `agent-devops-kit` contienen la URL y el usuario de Jenkins. Cada perfil admite una cuenta por servicio. Cambiar de destino conserva la entrada anterior en el llavero.
 
 Al repetir setup, pulsar Enter para reutilizar, escribir `edit` para cambiar el destino o `skip` para omitir la comprobación sin desactivar el servicio. Cuando se confirme la caducidad, ejecutar por ejemplo `agent-devops-kit renew jira`. Los identificadores son `jenkins`, `jira`, `confluence`, `github` y `sonar`. La renovación es manual. Los fallos de acceso no borran ni reemplazan tokens.
+
+## Perfiles de entorno
+
+Desde la versión 0.2.0, `default` conserva la configuración, las credenciales AMK, los borradores y las páginas de las versiones anteriores. Para crear otro perfil o modificarlo, ejecutar `setup` con el nombre delante del comando. Cada perfil puede apuntar a hosts distintos o usar tokens distintos para el mismo host y usuario.
+
+```sh
+agent-devops-kit --profile desarrollo setup
+agent-devops-kit --profile preprod setup
+agent-devops-kit --profile produccion setup
+agent-devops-kit profile list
+agent-devops-kit profile use desarrollo
+agent-devops-kit profile current
+agent-devops-kit --profile preprod doctor --json
+agent-devops-kit --profile produccion renew jira
+agent-devops-kit profile use default
+```
+
+El nombre debe empezar por una letra minúscula y admite hasta 32 caracteres ASCII entre minúsculas, dígitos, guiones y guiones bajos. Se excluyen los nombres de dispositivo reservados de Windows. `profile list` marca con un asterisco el perfil activo. `profile use` selecciona un perfil existente para los procesos nuevos del usuario. La opción `--profile` solo se aplica a la ejecución actual. Un servicio sin configurar en ese perfil queda deshabilitado.
+
+**Reiniciar los clientes MCP tras cambiar el perfil activo.** Cada proceso conserva el entorno con el que arrancó. Para trabajar a la vez con dos entornos, se pueden configurar servidores stdio con nombres distintos y argumentos fijos, por ejemplo `["--profile", "desarrollo"]` y `["--profile", "preprod"]`. El instalador gestiona una entrada común sin argumentos. La instalación y la actualización del ejecutable son compartidas por todos los perfiles.
+
+Los diagnósticos y las propuestas de Jira y Confluence indican el perfil. Para aprobar una propuesta de desarrollo, usar `agent-devops-kit --profile desarrollo approve ID`. Una aprobación desde otro perfil falla y deja disponible la propuesta original. Los archivos de configuración y borradores de perfiles adicionales se guardan en `agent-devops-kit/profiles/<perfil>/` dentro del directorio de configuración. Las copias Markdown y su historial utilizan `<perfil>-<sitio>` como carpeta del sitio. El vault sigue siendo compartido. Los perfiles separan los datos de trabajo del puente y los usuarios con acceso al mismo vault pueden leer todas sus páginas.
 
 ## Actualización
 
@@ -127,11 +149,11 @@ El comando lee el llavero AMK, verifica la identidad por HTTPS y hace una consul
 
 Una lista vacía confirma que la consulta funciona. Los permisos sobre recursos individuales y las escrituras requieren comprobaciones independientes. En Jira, los permisos de modificación se muestran como `yes`, `no` o `unknown` y son opcionales.
 
-La salida JSON incluye `ok` y una lista `checks` con `name`, `status` y `detail`. El estado `skip` indica un cliente sin registrar o un servicio opcional sin configurar. El código de salida es 0 si las comprobaciones pasan y 1 si hay errores, falta el servicio solicitado o no hay ningún servicio configurado. Ante 401 revisar credenciales y SSO. Ante 403 revisar permisos y límites de la API. Ninguno demuestra por sí solo que el token haya caducado.
+La salida JSON incluye `profile`, `ok` y una lista `checks` con `name`, `status` y `detail`. El estado `skip` indica un cliente sin registrar o un servicio opcional sin configurar. El código de salida es 0 si las comprobaciones pasan y 1 si hay errores, falta el servicio solicitado o no hay ningún servicio configurado. Ante 401 revisar credenciales y SSO. Ante 403 revisar permisos y límites de la API. Ninguno demuestra por sí solo que el token haya caducado.
 
 ## Conexión MCP
 
-Configurar cada cliente con transporte stdio, ruta absoluta al binario instalado y sin argumentos ni tokens. La ejecución sin argumentos inicia MCP. Ejemplos de argumentos para la herramienta `devops_read`, uno por llamada.
+Configurar cada cliente con transporte stdio, ruta absoluta al binario instalado y sin tokens. La ejecución sin argumentos inicia MCP. Ejemplos de argumentos para la herramienta `devops_read`, uno por llamada.
 
 ```json
 {"request":{"service":"jenkins","job":"team/demo","build":3}}

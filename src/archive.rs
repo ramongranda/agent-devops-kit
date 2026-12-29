@@ -223,7 +223,10 @@ async fn mirror(
     let root = root().await?;
     let version = v["version"]["number"].as_u64().ok_or("missing version")?;
     let hash = format!("{:x}", Sha256::digest(base.as_bytes()));
-    let site = &hash[..16];
+    let site = match crate::profile::current() {
+        crate::profile::DEFAULT => hash[..16].to_owned(),
+        name => format!("{name}-{}", &hash[..16]),
+    };
     let tree = format!("Projects/Confluence/{site}");
     let dest = format!("{tree}/{}", page_path(v, page)?);
     let marker = format!("confluence_id: {site}-{page}-v");

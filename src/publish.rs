@@ -188,7 +188,7 @@ impl Proposal {
             binding,
         };
         let id = drafts::save(SERVICE, &draft)?;
-        Ok(json!({"preview":draft.binding,"markdown_bytes":draft.proposal.markdown.len(),"png_count":doc.images.len(),"approval_id":id,"expires_seconds":drafts::TTL}).to_string())
+        Ok(json!({"profile":crate::profile::current(),"preview":draft.binding,"markdown_bytes":draft.proposal.markdown.len(),"png_count":doc.images.len(),"approval_id":id,"expires_seconds":drafts::TTL}).to_string())
     }
 }
 

@@ -5,7 +5,6 @@ use serde_json::Value;
 use std::{
     fs,
     io::{self, IsTerminal, Write},
-    path::PathBuf,
     time::Duration,
 };
 
@@ -17,11 +16,7 @@ pub struct Connection {
     pub user: String,
 }
 
-pub fn directory() -> Result<PathBuf> {
-    Ok(dirs::config_dir()
-        .ok_or("config directory unavailable")?
-        .join("agent-devops-kit"))
-}
+pub use crate::profile::directory;
 
 fn normalize(input: &str) -> Result<String> {
     let url = Url::parse(input).map_err(|_| "invalid URL")?;
@@ -68,7 +63,7 @@ impl Connection {
     }
 
     fn key(&self, service: &str) -> Entry {
-        Entry::new("default", service, &self.base, &self.user)
+        Entry::new(crate::profile::current(), service, &self.base, &self.user)
     }
     pub fn token(&self, service: &str) -> Result<Secret> {
         self.key(service)
@@ -210,6 +205,7 @@ fn new_connection(service: &str) -> Result<Connection> {
 }
 
 pub async fn setup(renew: Option<&str>) -> Result<()> {
+    eprintln!("Profile {}", crate::profile::current());
     if !io::stdin().is_terminal() {
         return Err("private terminal required");
     }

@@ -47,6 +47,8 @@ pub fn save(service: &str, draft: &impl serde::Serialize) -> Result<String> {
         .rand_bytes(24)
         .tempfile_in(&dir)
         .map_err(|_| "cannot create draft")?;
+    let mut draft = serde_json::to_value(draft).map_err(|_| "invalid draft")?;
+    draft["profile"] = serde_json::json!(crate::profile::current());
     serde_json::to_writer(&mut file, &draft).map_err(|_| "cannot write draft")?;
     let (_, path) = file.keep().map_err(|_| "cannot keep draft")?;
     let id = path.file_name().unwrap().to_string_lossy();
@@ -61,7 +63,16 @@ pub fn consume<T: serde::de::DeserializeOwned>(service: &str, id: &str) -> Resul
     }
     let path = directory()?.join(format!("{service}-drafts")).join(id);
     let bytes = fs::read(&path).map_err(|_| "draft missing or consumed")?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| "invalid draft")?;
+    let profile = match value.get("profile") {
+        None => crate::profile::DEFAULT,
+        Some(p) => p.as_str().ok_or("invalid draft profile")?,
+    };
+    if profile != crate::profile::current() {
+        return Err("draft belongs to another profile");
+    }
+    eprintln!("Profile {profile}");
     // Only one reviewer can successfully consume the file. Cancellation also consumes it.
     fs::remove_file(path).map_err(|_| "cannot consume draft")?;
-    serde_json::from_slice(&bytes).map_err(|_| "invalid draft")
+    serde_json::from_value(value).map_err(|_| "invalid draft")
 }
