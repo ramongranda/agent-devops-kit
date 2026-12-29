@@ -9,3 +9,7 @@ serde_json="1"
 serde={version="1", features=["derive"]}
 tokio={version="1",features=["full"]}
 reqwest = { version = "0.12", features = ["json", "stream"] }
+amk-vault = {git="https://github.com/ramongranda/agent-memory-kit", rev="050852511194423f992acbfae74f4a9fa514ee0a"}
+dirs = "6"
+tempfile = "3"
+fs2 = "0.4"
