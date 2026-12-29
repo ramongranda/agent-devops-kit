@@ -207,6 +207,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [] => (),
+        [cmd] if cmd == "--version" || cmd == "-V" => {
+            println!("agent-devops-kit {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         [cmd,rest @ ..] if cmd=="install" || cmd=="unregister"=>return Ok(install::run(rest,cmd=="unregister").await?),
         [cmd,path,args @ ..] if cmd=="confluence-draft"=>{println!("{}",publish::from_file(path,args).await?);return Ok(())},
         [cmd, id] if cmd == "approve" && id.starts_with("confluence-") => {

@@ -2,15 +2,50 @@
 
 Puente local en Rust para clientes MCP por stdio. Accede directamente por HTTPS a Jenkins, Jira y Confluence Server/Data Center, GitHub Actions y SonarQube Server. No requiere instalar MCP en los servidores.
 
-## Configuración
+## Instalación
 
-Con Rust estable y Cargo, ejecutar desde una terminal privada en la raíz del proyecto. HTTPS usa Rustls con certificados del sistema. En Linux se requiere una sesión de escritorio con Secret Service persistente y desbloqueado. En Windows se usa Credential Manager.
+Descargar desde [GitHub Releases](https://github.com/ramongranda/agent-devops-kit/releases) el binario x86-64 del sistema operativo y el archivo `SHA256SUMS` de la misma versión. Abrir una terminal privada en la carpeta de descarga. No hace falta instalar Rust ni Cargo para ejecutar los binarios.
+
+### Linux
+
+Probado en Ubuntu 24.04 en CI. Se necesita Secret Service persistente y desbloqueado para guardar tokens. Para renderizar diagramas se recomienda instalar fuentes como DejaVu Sans.
+
+```sh
+grep '  agent-devops-kit-linux-x86_64$' SHA256SUMS | sha256sum --check - &&
+  chmod +x ./agent-devops-kit-linux-x86_64 &&
+  ./agent-devops-kit-linux-x86_64 install --dry-run &&
+  ./agent-devops-kit-linux-x86_64 install
+```
+
+### Windows
+
+Ejecutar en PowerShell. Las credenciales se guardan en Credential Manager.
+
+```powershell
+$file = 'agent-devops-kit-windows-x86_64.exe'
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
+if ((Get-Content -LiteralPath .\SHA256SUMS) -notcontains "$hash  $file") {
+    throw 'La suma SHA-256 no coincide'
+}
+& ".\$file" install --dry-run
+if ($LASTEXITCODE -eq 0) { & ".\$file" install }
+```
+
+El asistente muestra la ruta del ejecutable instalado. Usar esa ruta para los comandos de esta guía si `agent-devops-kit` no está en el PATH. Para consultar la versión, ejecutar con `--version`.
+
+### Desde el código fuente
+
+Con Rust estable y Cargo, ejecutar desde una terminal privada en la raíz del proyecto.
 
 ```sh
 cargo install --locked --path .
 agent-devops-kit install --dry-run
 agent-devops-kit install
 ```
+
+## Configuración
+
+HTTPS usa Rustls con los certificados del sistema.
 
 La simulación muestra las rutas y el número de archivos que cambiarían. En el asistente, responder `y` para cada cliente deseado, confirmar los cambios y aceptar la configuración de servicios con AMK. Reiniciar los clientes seleccionados. Si se omite la configuración de servicios, se puede ejecutar después con `agent-devops-kit setup`.
 
@@ -246,3 +281,7 @@ La prueba MCP por stdio se ejecuta con `cargo test`. En Linux, la siguiente prue
 ```sh
 cargo test --locked --test desktop -- --ignored
 ```
+
+## Publicar una versión
+
+El flujo de GitHub Actions compila y prueba los dos binarios en cada PR, cambio en `main` o ejecución manual. Estas ejecuciones dejan artefactos durante siete días. Para publicar, actualizar la versión en `Cargo.toml` y `Cargo.lock`, comprobar la CI y subir una etiqueta `vX.Y.Z` del commit verificado. Solo la subida de una etiqueta coincidente activa la publicación tras las pruebas de ambas plataformas. Se generan dos ejecutables y un archivo `SHA256SUMS`.
