@@ -1,0 +1,91 @@
+//! Offline evaluation of log summaries. Never reads files or contacts a host.
+use rmcp::{
+    ServiceExt,
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    model::{ServerCapabilities, ServerInfo},
+    schemars, tool, tool_handler, tool_router,
+};
+use serde_json::{Value, json};
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Sample {
+    /// Synthetic data only. Do not send production logs through the model.
+    sample: String,
+}
+
+fn summarize(sample: &str) -> Result<Value, String> {
+    if sample.len() > 262144 {
+        return Err("sample exceeds 256 KiB".into());
+    }
+    let mut groups = Vec::<(usize, usize, String)>::new();
+    let mut omitted = 0;
+    let mut lines = 0;
+    for (i, line) in sample.lines().enumerate() {
+        lines += 1;
+        let lower = line.to_ascii_lowercase();
+        if !["error", "fail", "exception", "fatal", "panic"]
+            .iter()
+            .any(|k| lower.contains(k))
+        {
+            continue;
+        }
+        if let Some(group) = groups.iter_mut().find(|g| g.2 == line) {
+            group.1 += 1;
+        } else if groups.len() < 6 && line.len() <= 240 {
+            groups.push((i + 1, 1, line.into()));
+        } else {
+            omitted += 1
+        }
+    }
+    Ok(json!({"lines":lines,"first_line_count_text":groups,"omitted_matches":omitted}))
+}
+
+#[derive(Clone)]
+struct Kit {
+    tool_router: ToolRouter<Self>,
+}
+#[tool_router]
+impl Kit {
+    #[tool(
+        description = "Evaluate error grouping offline on synthetic samples only. No secret filtering."
+    )]
+    async fn preview_log(&self, Parameters(input): Parameters<Sample>) -> Result<String, String> {
+        summarize(&input.sample).map(|v| v.to_string())
+    }
+}
+#[tool_handler]
+impl rmcp::ServerHandler for Kit {
+    fn get_info(&self) -> ServerInfo {
+        ServerInfo {
+            capabilities: ServerCapabilities::builder().enable_tools().build(),
+            ..Default::default()
+        }
+    }
+}
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    Kit {
+        tool_router: Kit::tool_router(),
+    }
+    .serve(rmcp::transport::stdio())
+    .await?
+    .waiting()
+    .await?;
+    Ok(())
+}
+
+#[test]
+fn counts_and_offsets() {
+    let v = summarize("ok\nERROR test\nok\nERROR test\nfatal").unwrap();
+    assert_eq!(
+        v["first_line_count_text"],
+        json!([[2, 2, "ERROR test"], [5, 1, "fatal"]])
+    );
+}
+#[test]
+fn bounded() {
+    assert!(summarize(&"x".repeat(262145)).is_err());
+    let v = summarize(&format!("fail{}\nerror", "é".repeat(120))).unwrap();
+    assert_eq!(v["omitted_matches"], 1);
+    assert_eq!(v["first_line_count_text"][0][0], 2);
+}
