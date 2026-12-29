@@ -1,16 +1,11 @@
-use crate::config::{Connection, Result, ask, directory};
+use crate::config::{Connection, Result, ask};
+use crate::drafts::{self, TTL, fresh, now};
 use amk_vault::Secret;
 use reqwest::{Client, Method, redirect::Policy};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    io::{self, IsTerminal},
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
-
-const TTL: u64 = 600;
+use std::time::Duration;
 const UNKNOWN: &str = "write outcome uncertain, inspect Jira before any retry";
 
 struct Jira {
@@ -171,12 +166,6 @@ fn fields(summary: &Option<String>, description: &Option<String>) -> Value {
     }
     f
 }
-fn now() -> Result<u64> {
-    Ok(SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| "invalid clock")?
-        .as_secs())
-}
 #[derive(Serialize, Deserialize)]
 struct Draft {
     created: u64,
@@ -221,65 +210,18 @@ impl Proposal {
     pub async fn run(self) -> Result<String> {
         self.validate()?;
         let snapshot = Jira::connect()?.snapshot(&self).await?;
-        let dir = directory()?.join("jira-drafts");
-        fs::create_dir_all(&dir).map_err(|_| "draft directory unavailable")?;
-        for entry in fs::read_dir(&dir)
-            .map_err(|_| "cannot list drafts")?
-            .flatten()
-        {
-            if valid_id(&entry.file_name().to_string_lossy())
-                && entry
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|m| m.elapsed().ok())
-                    .is_some_and(|age| age.as_secs() >= TTL)
-            {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
-        let mut file = tempfile::Builder::new()
-            .prefix("jira-")
-            .rand_bytes(24)
-            .tempfile_in(&dir)
-            .map_err(|_| "cannot create draft")?;
         let draft = Draft {
             created: now()?,
             proposal: self,
             binding: binding(&snapshot),
         };
-        serde_json::to_writer(&mut file, &draft).map_err(|_| "cannot write draft")?;
-        let (_, path) = file.keep().map_err(|_| "cannot keep draft")?;
-        let id = path.file_name().unwrap().to_string_lossy();
+        let id = drafts::save("jira", &draft)?;
         Ok(json!({"preview":snapshot,"expires_seconds":TTL,"approval_id":id}).to_string())
     }
 }
 
-fn fresh(created: u64) -> Result<()> {
-    if now()?.checked_sub(created).is_some_and(|age| age < TTL) {
-        Ok(())
-    } else {
-        Err("draft expired")
-    }
-}
-
-fn valid_id(id: &str) -> bool {
-    id.strip_prefix("jira-")
-        .is_some_and(|s| s.len() == 24 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
-}
-
 pub async fn approve(id: &str) -> Result<()> {
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        return Err("interactive terminal required");
-    }
-    if !valid_id(id) {
-        return Err("invalid draft ID");
-    }
-    let path = directory()?.join("jira-drafts").join(id);
-    let bytes = fs::read(&path).map_err(|_| "draft missing or consumed")?;
-    // Only one reviewer can successfully consume the file. Cancellation also consumes it.
-    fs::remove_file(path).map_err(|_| "cannot consume draft")?;
-    let draft: Draft = serde_json::from_slice(&bytes).map_err(|_| "invalid draft")?;
+    let draft: Draft = drafts::consume("jira", id)?;
     fresh(draft.created)?;
     let p = draft.proposal;
     p.validate()?;

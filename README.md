@@ -31,6 +31,78 @@ Configurar cada cliente con transporte stdio, ruta absoluta al binario instalado
 
 Devuelve estado de build, resumen de incidencia, metadatos de página, estado de ejecución o quality gate, respectivamente. Se limitan los campos y el texto. La herramienta `preview_log` solo procesa muestras sintéticas aportadas por el cliente. No enviar logs reales.
 
+## Confluence Server y Data Center
+
+### Copias Markdown en Agent Memory Kit
+
+Instalar Basic Memory con AMK y hacer que el ejecutable `basic-memory` esté en el PATH del cliente y de la terminal. Comprobar con `basic-memory tool project-list --local --json` que existe el proyecto local `global`. El puente replica bajo `Projects/Confluence/<sitio>/` el nombre del espacio, los títulos de todos los antecesores en orden y la página como archivo Markdown. Cada sitio se identifica con un código derivado del host y de la ruta base. Por ejemplo, si se abren «Operaciones» y su hija «Despliegue», se obtiene el siguiente árbol.
+
+```text
+Ingeniería/
+└── Plataforma/
+    ├── Operaciones.md
+    └── Operaciones/
+        └── Despliegue.md
+```
+
+Solo las páginas utilizadas tienen archivo propio. Los antecesores que sirven de ruta se representan con carpetas. Los títulos incompatibles con el sistema de archivos se normalizan y llevan el ID para distinguirlos. Un cambio de ubicación se detecta al volver a acceder a cada página. Si se edita un antecesor, sus descendientes se actualizan cuando se vuelven a consultar. No se sincronizan espacios completos ni se eliminan copias al borrar páginas remotas.
+
+La versión vigente se escribe en el proyecto local `global` con `bm_write` mediante la CLI de Basic Memory. Cuando se obtiene una versión nueva, la anterior se mueve a `Projects/Confluence History/<sitio>/<id>/v<versión>.md` con verificación de checksum. La nota contiene un enlace al original y conserva el Markdown fuente, incluidos los bloques Mermaid, cuando se publica desde el puente. La edición manual del archivo local no publica cambios en Confluence.
+
+Las búsquedas CQL devuelven metadatos. Abrir una página, incluso mediante `devops_read`, guarda su contenido completo en la memoria compartida. Los permisos de Confluence no se replican en AMK. Limitar la cuenta a contenido apto para los usuarios y agentes de ese proyecto. Eliminar las notas correspondientes para retirar una copia. Volver a abrir la página puede recrearla.
+
+Para buscar con `confluence_search`, usar entre 1 y 25 resultados y pasar `next_start` como nuevo `start`.
+
+```json
+{"cql":"type=page AND space=DOC AND title ~ \"Guía\"","limit":5}
+```
+
+Para leer con `confluence_page`, pedir primero el índice con `{"page":7}`. Elegir la sección y la versión recibidas. La sección 0 es la introducción. Cada sección termina en el siguiente encabezado, incluso si es un subtítulo.
+
+```json
+{"page":7,"version":8,"section":2,"chars":1500}
+```
+
+Usar `next_start` en `start` para continuar. El límite por fragmento es de 6000 caracteres. El puente descarga la vista HTML en cada llamada y envía al modelo solo lo solicitado. El límite HTTP es de 512 KiB por respuesta. La conversión de páginas externas a Markdown puede perder macros y formato.
+
+### Crear o modificar desde un archivo
+
+Preparar un archivo UTF-8 de hasta 64 KiB. Por ejemplo, `guia.md` puede contener lo siguiente.
+
+````markdown
+# Despliegue
+
+El equipo revisa la compilación antes de publicar.
+
+```mermaid
+flowchart LR
+    A[Compilar] --> B[Revisar]
+    B --> C[Publicar]
+```
+````
+
+Elegir una sola de estas operaciones. Para crear, el último argumento es el ID opcional de la página padre. Para anexar o reemplazar se indica el ID y la versión actual.
+
+```sh
+agent-devops-kit confluence-draft guia.md create DOC "Guía de despliegue" 7
+agent-devops-kit confluence-draft guia.md append 7 8
+agent-devops-kit confluence-draft guia.md replace 7 8
+```
+
+El agente también puede preparar una propuesta desde texto con `confluence_preview`.
+
+```json
+{"target":{"action":"append","page":7,"version":8},"markdown":"## Revisión\n\nValidar el resultado."}
+```
+
+Para crear usar `{"action":"create","space":"DOC","title":"Guía","parent":7}` en `target`. Para sustituir el cuerpo completo, incluidas las macros, usar `replace`. Con `append` se conserva el cuerpo original en formato de almacenamiento.
+
+Revisar el borrador mediante `agent-devops-kit approve ID`, usando el `approval_id` obtenido. Confirmar con `PUBLISH` en la terminal. Los borradores son de un uso, se guardan en texto local bajo `confluence-drafts` y caducan en diez minutos. Una versión obsoleta bloquea la edición.
+
+Los bloques Mermaid se convierten localmente a PNG con Rust y se adjuntan a la página. No requieren un complemento en Confluence. Se admiten hasta ocho diagramas de 8 KiB, 150 líneas y 4096 píxeles por lado. El motor local cubre un subconjunto de Mermaid. Se rechazan HTML crudo, imágenes externas y enlaces distintos de HTTPS o anclas.
+
+La creación con diagramas necesita primero una página temporal para obtener su ID. La subida de adjuntos, la actualización de la página y el guardado en AMK son operaciones separadas. Un fallo puede dejar una página parcial o adjuntos sin usar. Revisar el estado antes de reintentar. Si solo falla AMK, recuperar la página por ID sin repetir la publicación. Conservar el archivo original para no perder la fuente Mermaid.
+
 ## Jira Server y Data Center
 
 La herramienta `jira_search` acepta JQL y devuelve clave, resumen, estado y responsable. Por defecto devuelve diez incidencias y admite entre una y 25. Para continuar, usar `next_start` como nuevo `start`. Evitar datos sensibles en el filtro porque la búsqueda usa una URL GET.
@@ -85,4 +157,4 @@ cargo build --locked
 python3 smoke.py
 ```
 
-En Linux, `bash tests/desktop.sh` ejecuta la prueba completa con un llavero desechable y HTTPS local. Requiere OpenSSL, dbus-run-session, gnome-keyring-daemon y python3-pexpect. No ejecutar el archivo Python de esa prueba fuera del script aislado.
+En Linux, `bash tests/desktop.sh` ejecuta la prueba completa con un llavero desechable y HTTPS local. Requiere Basic Memory, OpenSSL, dbus-run-session, gnome-keyring-daemon y python3-pexpect. No ejecutar el archivo Python de esa prueba fuera del script aislado.

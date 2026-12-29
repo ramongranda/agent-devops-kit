@@ -69,15 +69,8 @@ impl Read {
                 json!({"key":short(&v["key"]),"summary":short(&f["summary"]),"status":short(&f["status"]["name"]),"assignee":short(&f["assignee"]["displayName"])})
             }
             Self::Confluence { page } => {
-                let v = c
-                    .get(
-                        service,
-                        &token,
-                        &format!("rest/api/content/{page}"),
-                        &[("expand", "version")],
-                    )
-                    .await?;
-                json!({"page":page,"title":short(&v["title"]),"version":v["version"]["number"].as_u64()})
+                let (v, id) = crate::confluence::fetch_page(&c, &token, page).await?;
+                json!({"page":page,"title":short(&v["title"]),"version":v["version"]["number"].as_u64(),"amk":id})
             }
             Self::Github { owner, repo, run } => {
                 let v = c

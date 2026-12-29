@@ -3,6 +3,8 @@ import base64
 import json
 import os
 import ssl
+import re
+from urllib.parse import parse_qs, urlsplit
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -18,7 +20,7 @@ tokens = {s: "fixture-" + s for s in services}
 routes = {
     "whoAmI/api/json": dict(authenticated=True, name="alice"),
     "rest/api/2/myself": dict(name="alice"),
-    "rest/api/user/current": dict(type="known"),
+    "rest/api/user/current": dict(type="known", username="alice"),
     "user": dict(login="alice"),
     "api/authentication/validate": dict(valid=True),
     "job/team/job/demo/3/api/json": dict(number=3, building=False, result="SUCCESS", duration=123),
@@ -36,10 +38,48 @@ routes["rest/api/2/issue/ABC-1/transitions"] = dict(transitions=[
     dict(id="31", name="Close", to=dict(id="6", name="Done"))])
 routes["rest/api/2/search"] = dict(issues=[ticket], total=2)
 writes = []
+wiki = routes["rest/api/content/7"]
+wiki.update(id="7", type="page", space={"key": "DOC", "name":"Engineering"}, ancestors=[dict(id="1", title="Platform")], body={
+    "view": {"value": "<h2>Start</h2><p>Hola 🦀</p><h2>End</h2>private-tail"},
+    "storage": {"value": "<p>Existing</p>"}})
+attachments = []
+wiki_writes = []
 
 
 class Handler(BaseHTTPRequestHandler):
+    def respond(self, obj):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(obj).encode())
+
+    def confluence_write(self):
+        assert self.headers["Authorization"] == "Bearer " + tokens["confluence"]
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        wiki_writes.append(self.path)
+        root = "/confluence/rest/api/content"
+        if self.path == root + "/8/child/attachment":
+            assert self.headers["X-Atlassian-Token"] == "nocheck"
+            assert b"image/png" in raw and bytes.fromhex("89504e470d0a1a0a") in raw
+            name = re.search(rb'filename="([^"]+)"', raw)[1].decode()
+            attachments.append(name)
+            return self.respond(dict(results=[dict(title=name)]))
+        data = json.loads(raw)
+        if self.path == root:
+            assert self.command == "POST" and data["ancestors"] == [{"id": "7"}]
+            data.update(id="8", version={"number": 1}, space=wiki["space"],
+                        ancestors=wiki["ancestors"] + [dict(id="7", title="Guide")])
+        else:
+            assert self.command == "PUT" and self.path == root + "/" + data["id"]
+            old = routes["rest/api/content/" + data["id"]]
+            assert data["version"]["number"] == old["version"]["number"] + 1
+            data["space"] = old["space"]
+            data["ancestors"] = old["ancestors"]
+        routes["rest/api/content/" + data["id"]] = data
+        self.respond(data)
+
     def do_POST(self):
+        if self.path.startswith("/confluence/"):
+            return self.confluence_write()
         assert self.headers["Authorization"] == "Bearer " + tokens["jira"]
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         writes.append((self.command, self.path, data))
@@ -84,6 +124,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if route == "rest/api/content/search":
+            q = parse_qs(urlsplit(self.path).query)
+            assert q["cql"] == ['type=page AND space="DOC"'] and q["limit"] == ["1"]
+            return self.respond({"results": [wiki], "_links": {"next": "https://invalid.example/"}})
         body = json.dumps(routes[route]).encode()
         self.send_response(200)
         self.end_headers()
@@ -185,6 +229,64 @@ with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, t
     raw = call("tools/call", dict(name="jenkins_log", arguments=args), 11)
     chunk = json.loads(json.loads(raw)["result"]["content"][0]["text"])
     assert not chunk["more_data"] and chunk["groups"][0]["text"] == "warning: retry"
+    def wiki_call(name, **args):
+        reply = json.loads(call("tools/call", dict(name="confluence_" + name, arguments=args), 18))
+        assert not reply["result"].get("isError"), reply
+        return json.loads(reply["result"]["content"][0]["text"])
+
+    results = wiki_call("search", cql='type=page AND space="DOC"', limit=1)
+    assert results["next_start"] == 1 and "body" not in results["results"][0]
+    outline = wiki_call("page", page=7)
+    assert outline["outline"][1]["heading"] == "Start" and "private-tail" not in str(outline)
+    part = wiki_call("page", page=7, version=8, section=1, chars=4)
+    assert part["text"] == "Hola" and part["next_start"] == 4
+
+    def publish(draft, answer="PUBLISH", expected="Published page"):
+        child = pexpect.spawn(binary, ["approve", draft["approval_id"]], encoding="utf8", timeout=120)
+        child.expect_exact("Type PUBLISH to approve:")
+        child.sendline(answer)
+        child.expect_exact(expected)
+        child.expect(pexpect.EOF)
+        child.close()
+        assert (child.exitstatus == 0) == (expected == "Published page")
+
+    target = dict(action="append", page=7, version=8)
+    publish(wiki_call("preview", target=target, markdown="cancel"), "no", "cancelled")
+    conflict = wiki_call("preview", target=target, markdown="outdated")
+    wiki["version"]["number"] = 9
+    publish(conflict, expected="page changed")
+    assert not wiki_writes
+    target["version"] = 9
+    local = home / "example.md"
+    local.write_text("**Additional**", encoding="utf-8")
+    prepared = subprocess.check_output([binary, "confluence-draft", local, "append", "7", "9"])
+    local.write_text("changed after preview", encoding="utf-8")
+    publish(json.loads(prepared))
+    assert routes["rest/api/content/7"]["body"]["storage"]["value"].startswith("<p>Existing</p><p><strong>")
+    target = dict(action="create", space="DOC", title="Architecture", parent=7)
+    draft = wiki_call("preview", target=target, markdown="# Flow\n\n```mermaid\nflowchart LR\n A --> B\n```")
+    assert draft["png_count"] == 1
+    publish(draft)
+    storage = routes["rest/api/content/8"]["body"]["storage"]["value"]
+    assert attachments[0] in storage and "<ac:image>" in storage and "flowchart" not in storage
+    publish(wiki_call("preview", target=dict(action="replace", page=8, version=2), markdown="New"))
+    assert routes["rest/api/content/8"]["body"]["storage"]["value"].strip() == "<p>New</p>"
+
+    vault = home / "Obsidian/SharedAgentMemory/Projects/Confluence"
+    def archived(page, version):
+        snapshots = list((vault.parent / "Confluence History").glob(f"*/{page}/v{version}.md"))
+        if not snapshots:
+            leaf = "Guide.md" if page == 7 else "Guide/Architecture.md"
+            snapshots = list(vault.glob("*/Engineering/Platform/" + leaf))
+        assert len(snapshots) == 1
+        return snapshots[0].read_text()
+    assert not list(vault.glob("*/Engineering/Platform.md"))
+    assert "private-tail" in archived(7, 8)
+    assert "**Additional**" in archived(7, 10) and "Hola" in archived(7, 10)
+    assert "```mermaid" in archived(8, 2) and "A --> B" in archived(8, 2)
+    assert "New" in archived(8, 3) and "mermaid" not in archived(8, 3)
+    assert not any("fixture-" in f.read_text() for f in vault.rglob("*.md"))
+
     def jira(name, **args):
         reply = json.loads(call("tools/call", dict(name="jira_" + name, arguments=args), 20))
         assert not reply["result"].get("isError"), reply
@@ -222,4 +324,4 @@ with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, t
     assert len(writes) == 3 and writes[1][2]["body"] == "sample comment"
     proc.stdin.close()
     assert proc.wait(timeout=5) == 0
-print("PASS: five enrollments, reuse, single rotation and five MCP reads and progressive Jenkins logs, Jira search and approvals")
+print("PASS: five enrollments, reuse, single rotation and five MCP reads and progressive Jenkins logs, Jira approvals, CQL, sections, Markdown and PNG publishing")

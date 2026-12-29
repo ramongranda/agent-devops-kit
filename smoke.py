@@ -18,7 +18,7 @@ with subprocess.Popen([Path("target/debug") / binary], stdin=subprocess.PIPE,
     send("initialize", dict(protocolVersion="2025-03-26", capabilities={},
                             clientInfo=dict(name="smoke", version="1")), 1)
     send("notifications/initialized", {})
-    assert {t["name"] for t in send("tools/list", {}, 2)["tools"]} == {"preview_log", "devops_read", "jenkins_log", "jira_search", "jira_transitions", "jira_preview"}
+    assert {t["name"] for t in send("tools/list", {}, 2)["tools"]} == {"preview_log", "devops_read", "jenkins_log", "jira_search", "jira_transitions", "jira_preview", "confluence_search", "confluence_page", "confluence_preview"}
     result = send("tools/call", dict(name="preview_log", arguments={
         "sample": "ok\nERROR x\nERROR x"}), 3)
     print(result)
