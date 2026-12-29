@@ -2,6 +2,19 @@
 
 Puente local en Rust para clientes MCP por stdio. Accede directamente por HTTPS a Jenkins, Jira y Confluence Server/Data Center, GitHub Actions y SonarQube Server. No requiere instalar MCP en los servidores.
 
+## Ecosistema Agent
+
+Agent es una familia de proyectos para agentes de desarrollo. Elige los componentes que necesites.
+
+| Proyecto | Función |
+| --- | --- |
+| [Agent Memory Kit](https://github.com/ramongranda/agent-memory-kit) | Comparte memoria Markdown entre agentes y gestiona credenciales locales. |
+| [SkyVektor](https://github.com/ramongranda/skyvektor) | Prueba flujos de escritorio en un simulador y compara ejecuciones. |
+| [Agent Memory Studio](https://github.com/ramongranda/agent-memory-studio) | Consulta resultados de AMK y SkyVektor en la web y abre informes exportados en Android e iOS. |
+| [Agent DevOps Kit](https://github.com/ramongranda/agent-devops-kit) **(este repositorio)** | Conecta agentes con Jenkins, Jira, Confluence, GitHub Actions y SonarQube mediante MCP. |
+
+DevOps Kit reutiliza [AMK Vault](https://github.com/ramongranda/agent-memory-kit/tree/050852511194423f992acbfae74f4a9fa514ee0a/crates/amk-vault) para las credenciales y puede guardar copias Markdown en el almacén de AMK. Studio y SkyVektor se instalan por separado.
+
 ## Instalación
 
 Descargar desde [GitHub Releases](https://github.com/ramongranda/agent-devops-kit/releases) el binario x86-64 del sistema operativo y el archivo `SHA256SUMS` de la misma versión. Abrir una terminal privada en la carpeta de descarga. No hace falta instalar Rust ni Cargo para ejecutar los binarios.
