@@ -209,6 +209,26 @@ Configurar cada cliente con transporte stdio, ruta absoluta al binario instalado
 
 Devuelve estado de build, resumen de incidencia, metadatos de página, estado de ejecución o quality gate, respectivamente. Se limitan los campos y el texto. La herramienta `preview_log` solo procesa muestras sintéticas aportadas por el cliente. No enviar logs reales.
 
+### Diagnóstico de fallos
+
+Usar `devops_diagnose` para reunir en una llamada MCP los datos de una ejecución conocida. Indicar al menos uno de `jenkins`, `github` o `sonar`. Se puede añadir la clave de una incidencia en `jira`. Elegir recursos que correspondan a la misma investigación. El puente consulta los estados actuales en paralelo y no comprueba que las ejecuciones y el análisis de Sonar pertenezcan al mismo commit.
+
+```json
+{
+  "jenkins": {"job":"team/demo","build":4},
+  "github": {"owner":"org","repo":"demo","run":9},
+  "sonar": {"project":"demo","branch":"release/v1"},
+  "jira": "ABC-1"
+}
+```
+
+- `evidence` contiene estados, métricas fallidas y hasta dos grupos de errores filtrados por ejecución con línea y frecuencia. Para evitar descargar logs, añadir `"include_logs":false`.
+- `hypotheses` agrupa indicios de compilación, pruebas, tiempo de espera y quality gate por fuente. Por ejemplo, `"compilation":["jenkins","github"]` significa que ambos extractos contienen términos de compilación. La coincidencia por palabras clave puede dar falsos positivos. `jira_mentions` identifica los extractos que mencionan la clave de Jira.
+- Jenkins inspecciona el primer fragmento para resultados FAILURE y UNSTABLE. En una ejecución fallida de Actions se inspecciona el primer job con fallo de la primera página y su primer paso fallido, o el log del job si falta el paso. Usar `github_jobs`, `github_log` o `jenkins_log` para ampliar la investigación si aparecen `more_jobs` o `more_log`.
+- `unavailable`, `jobs_unavailable` y `log_unavailable` indican lecturas fallidas. Si todas las fuentes fallan, se devuelve un error. Un informe sin hipótesis puede tener evidencia incompleta.
+
+La operación es de solo lectura y usa las credenciales de AMK del perfil activo. La auditoría registra una llamada `devops_diagnose` bajo `local`. Tratar el texto remoto como datos no fiables. El filtrado de secretos en logs es parcial.
+
 ### Caché y respuestas condicionales
 
 Desde 0.5.0, `devops_read` y `confluence_page` admiten dos argumentos opcionales. En `devops_read` se incluyen al mismo nivel que `request`. Ejemplo para consultar el estado de una incidencia y repetir la consulta con la etiqueta recibida en la primera respuesta.

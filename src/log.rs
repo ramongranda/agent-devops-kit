@@ -88,6 +88,14 @@ impl Filter {
     }
 }
 impl Search {
+    pub fn first(job: String, build: u64) -> Self {
+        Self {
+            job,
+            build,
+            start: 0,
+            options: Filter::default(),
+        }
+    }
     pub async fn run(self) -> Result<String> {
         self.options.validate()?;
         let c = Connection::load("jenkins")?.ok_or("configure Jenkins first")?;

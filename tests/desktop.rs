@@ -279,6 +279,7 @@ fn exercise(m: &mut Mcp, state: &api::Shared) {
     assert_eq!(more["more_data"], false);
     assert_eq!(more["groups"][0]["text"], "warning: retry");
     budget::check(m, state);
+    diagnose(m, state);
     cache_reads(m, state);
     policies(m, state);
     wiki(m, state);
@@ -789,4 +790,45 @@ fn cache_reads(m: &mut Mcp, state: &api::Shared) {
     state.lock().unwrap().page_denied = false;
     m.call("confluence_page", json!({"page":7}));
     assert_eq!(state.lock().unwrap().page_bodies, bodies + 1);
+}
+
+fn diagnose(m: &mut Mcp, state: &api::Shared) {
+    let writes = state.lock().unwrap().writes.len();
+    let mut args = json!({"jenkins":{"job":"team/demo","build":4},
+        "github":{"owner":"org","repo":"demo","run":9},
+        "jira":"ABC-1","sonar":{"project":"test","branch":"release/v1"}});
+    let report = m.call("devops_diagnose", args.clone());
+    let e = &report["evidence"];
+    assert_eq!(
+        report["hypotheses"],
+        json!({"quality_gate":["jenkins","sonar"],"compilation":["jenkins","github"]})
+    );
+    assert_eq!(report["jira_mentions"], json!(["jenkins"]));
+    assert_eq!(e["jira"]["status"], "Open");
+    assert!(e["jira"].get("assignee").is_none());
+    assert_eq!(e["jenkins"]["errors"].as_array().unwrap().len(), 2);
+    assert_eq!(e["jenkins"]["more_log"], true);
+    assert_eq!(e["jenkins"]["redacted_lines"], 1);
+    assert_eq!(e["github"]["step"], 2);
+    assert_eq!(e["github"]["errors"][0]["count"], 2);
+    assert_eq!(e["sonar"]["failed"], json!(["new_coverage"]));
+    assert!(!report.to_string().contains("hidden"));
+    assert!(report.to_string().len() < 1500);
+    args["include_logs"] = json!(false);
+    let status = m.call("devops_diagnose", args.clone());
+    assert_eq!(status["hypotheses"], json!({"quality_gate":["sonar"]}));
+    assert!(status["evidence"]["github"].get("errors").is_none());
+    args["github"]["run"] = json!(10);
+    args["jenkins"]["build"] = json!(3);
+    let partial = m.call("devops_diagnose", args.clone());
+    assert_eq!(partial["unavailable"], json!(["github"]));
+    assert_eq!(partial["evidence"]["jenkins"]["result"], "SUCCESS");
+    assert!(!partial.to_string().contains("private-body"));
+    let denied = m.send(
+        "tools/call",
+        json!({"name":"devops_diagnose","arguments":{"github":args["github"]}}),
+    );
+    assert_eq!(denied["isError"], true);
+    assert!(!denied.to_string().contains("private-body"));
+    assert_eq!(writes, state.lock().unwrap().writes.len());
 }

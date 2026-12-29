@@ -128,6 +128,14 @@ impl Runs {
     }
 }
 impl Jobs {
+    pub fn failures(owner: String, repo: String, run: u64) -> Self {
+        Self {
+            repository: Repository { owner, repo },
+            run,
+            page: None,
+            failures_only: true,
+        }
+    }
     pub async fn run(self) -> Result<String> {
         let path = format!("{}/runs/{}/jobs", self.repository.path()?, self.run);
         let (items, next) = list(&path, self.page, &[], "jobs").await?;
@@ -254,6 +262,14 @@ async fn download(api: Url, token: &str) -> Result<String> {
     Ok(text)
 }
 impl Logs {
+    pub fn first(owner: String, repo: String, job: u64, step: Option<u32>) -> Self {
+        Self {
+            repository: Repository { owner, repo },
+            job,
+            step,
+            filter: Filter::default(),
+        }
+    }
     pub async fn run(self) -> Result<String> {
         self.filter.validate()?;
         if self.job == 0 || self.step == Some(0) {

@@ -223,7 +223,26 @@ pub fn handle(mut r: Request, state: &Shared) {
             }
             json!({"projectStatus":{"status":"OK"}})
         }
-        ("GET", "/github/repos/org/demo/actions/runs/9") => json!({"status":"completed"}),
+        ("GET", "/github/repos/org/demo/actions/runs/9") => {
+            json!({"status":"completed","conclusion":"failure","head_sha":"abc123"})
+        }
+        ("GET", "/github/repos/org/demo/actions/runs/10") => {
+            return r
+                .respond(Response::from_string("private-body").with_status_code(403))
+                .unwrap();
+        }
+        ("GET", "/jenkins/job/team/job/demo/4/api/json") => {
+            json!({"number":4,"building":false,"result":"FAILURE","duration":456})
+        }
+        ("GET", "/jenkins/job/team/job/demo/4/logText/progressiveText") => {
+            let text =
+                "password=hidden\nERROR compile ABC-1\nERROR Quality Gate failed\nERROR other\n";
+            return r
+                .respond(Response::from_string(text).with_header(
+                    Header::from_bytes("X-Text-Size", text.len().to_string()).unwrap(),
+                ))
+                .unwrap();
+        }
         ("GET", "/jenkins/job/team/job/demo/3/api/json") => {
             json!({"number":3,"building":false,"result":"SUCCESS","duration":123})
         }

@@ -20,6 +20,7 @@ const MAX: u64 = 1024 * 1024;
 const IO: &str = "audit unavailable";
 const USAGE: &str = "audit [--json] [--summary] [--limit 1..500] [--service NAME] [--agent NAME]";
 const TOOLS: &[&str] = &[
+    "devops_diagnose",
     "devops_read",
     "preview_log",
     "jenkins_log",

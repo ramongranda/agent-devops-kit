@@ -6,6 +6,10 @@ fn stdio() {
     let tools = m.send("tools/list", json!({}));
     for (name, fields) in [
         (
+            "devops_diagnose",
+            &["jenkins", "github", "sonar", "jira", "include_logs"][..],
+        ),
+        (
             "devops_read",
             &["request", "max_age_seconds", "if_none_match"][..],
         ),
@@ -79,6 +83,7 @@ fn stdio() {
             "confluence_page",
             "confluence_preview",
             "confluence_search",
+            "devops_diagnose",
             "devops_read",
             "github_jobs",
             "github_log",
