@@ -1,64 +1,105 @@
-//! Markdown tree and version history in the local AMK Basic Memory project.
+//! Local AMK Markdown vault. No interpreter or external indexing process required.
 use crate::config::Result;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{path::PathBuf, process::Stdio, time::Duration};
-use tokio::{io::AsyncWriteExt, process::Command, sync::OnceCell};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+use tokio::sync::OnceCell;
 
-const ERROR: &str = "AMK unavailable: check basic-memory and its local global project";
+const ERROR: &str = "AMK vault unavailable: check AMK_VAULT or the local global project";
 pub const AFTER_WRITE: &str = "Confluence page published but AMK save failed. Do not republish. Read the page again to archive it.";
 const MARKER: &str = "<!-- confluence-content -->";
 static ROOT: OnceCell<PathBuf> = OnceCell::const_new();
 
-async fn tool(args: &[&str], input: Option<String>) -> Result<Value> {
-    let mut child = Command::new("basic-memory")
-        .args(["tool"])
-        .args(args)
-        .args(["--local", "--json"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| ERROR)?;
-    let output = tokio::time::timeout(Duration::from_secs(60), async move {
-        if let Some(text) = input {
-            child
-                .stdin
-                .take()
-                .ok_or(ERROR)?
-                .write_all(text.as_bytes())
-                .await
-                .map_err(|_| ERROR)?;
+fn configured_root(home: &Path, config: &Path) -> Result<PathBuf> {
+    for path in [
+        home.join(".basic-memory/config.json"),
+        config.join("basic-memory/config.json"),
+    ] {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(ERROR),
+        };
+        let settings: Value = serde_json::from_slice(&bytes).map_err(|_| ERROR)?;
+        let global = &settings["projects"]["global"];
+        if global.is_null() {
+            continue;
         }
-        child.wait_with_output().await.map_err(|_| ERROR)
-    })
-    .await
-    .map_err(|_| ERROR)??;
-    if !output.status.success() {
-        return Err(ERROR);
+        if global["mode"].as_str().is_some_and(|mode| mode != "local") {
+            return Err(ERROR);
+        }
+        let raw = global
+            .as_str()
+            .or_else(|| global["path"].as_str())
+            .ok_or(ERROR)?;
+        return Ok(match raw.strip_prefix("~/") {
+            Some(p) => home.join(p),
+            None => PathBuf::from(raw),
+        });
     }
-    serde_json::from_slice(&output.stdout).map_err(|_| ERROR)
+    Ok(home.join("Obsidian/SharedAgentMemory"))
 }
 
 pub async fn root() -> Result<&'static PathBuf> {
     ROOT.get_or_try_init(|| async {
-        let list = tool(&["project-list"], None).await?;
-        let project = list["projects"]
-            .as_array()
-            .ok_or(ERROR)?
-            .iter()
-            .find(|p| p["name"] == "global" && p["source"] == "local")
-            .ok_or(ERROR)?;
-        let path = PathBuf::from(project["local_path"].as_str().ok_or(ERROR)?);
+        let path = match std::env::var_os("AMK_VAULT") {
+            Some(path) => PathBuf::from(path),
+            None => configured_root(
+                &dirs::home_dir().ok_or(ERROR)?,
+                &dirs::config_dir().ok_or(ERROR)?,
+            )?,
+        };
         if !path.is_absolute() || !path.is_dir() {
             return Err(ERROR);
         }
-        Ok(path)
+        path.canonicalize().map_err(|_| ERROR)
     })
     .await
 }
 
+// Reject links and path traversal inside the vault, including existing leaf files.
+fn checked(root: &Path, relative: &str) -> Result<PathBuf> {
+    let mut path = root.to_path_buf();
+    for component in Path::new(relative).components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(ERROR);
+        };
+        path.push(name);
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_symlink() => return Err("AMK symlink refused"),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(ERROR),
+            _ => (),
+        }
+    }
+    Ok(path)
+}
+
+fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
+    let parent = path.parent().ok_or(ERROR)?;
+    fs::create_dir_all(parent).map_err(|_| ERROR)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|_| ERROR)?;
+    file.write_all(bytes).map_err(|_| ERROR)?;
+    file.as_file().sync_all().map_err(|_| ERROR)?;
+    Ok(file)
+}
+
+fn relocate(root: &Path, old: &str, new: &str) -> Result<()> {
+    let src = checked(root, old)?;
+    let dest = checked(root, new)?;
+    let bytes = fs::read(&src).map_err(|_| ERROR)?;
+    let staged = stage(&dest, &bytes)?;
+    if fs::read(&src).map_err(|_| ERROR)? != bytes {
+        return Err("AMK file changed");
+    }
+    staged
+        .persist_noclobber(&dest)
+        .map_err(|_| "AMK destination conflict")?;
+    fs::remove_file(src).map_err(|_| ERROR)
+}
 fn component(title: &str, id: &str) -> String {
     let mut name: String = title
         .chars()
@@ -172,30 +213,6 @@ fn locate(
     Ok(None)
 }
 
-async fn relocate(old: &str, new: &str) -> Result<()> {
-    let existing = tool(&["read", old, "--project", "global"], None).await?;
-    let checksum = existing["checksum"].as_str().ok_or(ERROR)?;
-    let v = tool(
-        &[
-            "move",
-            "--project",
-            "global",
-            "--identifier",
-            old,
-            "--destination",
-            new,
-            "--expected-checksum",
-            checksum,
-        ],
-        None,
-    )
-    .await?;
-    if v["file_path"] != new {
-        return Err(ERROR);
-    }
-    Ok(())
-}
-
 async fn mirror(
     base: &str,
     token: &str,
@@ -214,6 +231,14 @@ async fn mirror(
         return Err("unsafe page title");
     }
     let _guard = LOCK.lock().await;
+    let target = checked(root, &dest)?;
+    let file_lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(checked(root, ".agent-devops-kit.lock")?)
+        .map_err(|_| ERROR)?;
+    fs2::FileExt::try_lock_exclusive(&file_lock).map_err(|_| "AMK busy, retry later")?;
     let mut previous = None;
     if let Some((old, rev)) = locate(root, &tree, &dest, &marker)? {
         if rev > version {
@@ -221,7 +246,7 @@ async fn mirror(
         }
         if rev == version {
             if old != dest {
-                relocate(&old, &dest).await?
+                relocate(root, &old, &dest)?
             }
             return Ok(dest);
         }
@@ -257,16 +282,17 @@ async fn mirror(
     let note = format!(
         "---\ntitle: {title}\n{marker}{version}\npermalink: global/confluence/{site}/{page}/v{version}\ntags: [confluence]\n---\n\n[Confluence · {page} v{version}]({base}/pages/viewpage.action?pageId={page})\n\n{MARKER}\n{text}\n"
     );
-    if let Some((old, history)) = previous {
-        relocate(&old, &history).await?
+    let staged = stage(&target, note.as_bytes())?;
+    if let Some((old, history)) = &previous {
+        relocate(root, old, history)?;
     }
-    let result = tool(
-        &["write", "--project", "global", "--identifier", &dest],
-        Some(note),
-    )
-    .await?;
-    if !root.join(&dest).is_file() || result["file_path"] != dest {
-        return Err(ERROR);
+    if staged.persist_noclobber(&target).is_err() {
+        if let Some((old, history)) = previous
+            && !root.join(&old).exists()
+        {
+            relocate(root, &history, &old)?;
+        }
+        return Err("AMK destination conflict");
     }
     Ok(dest)
 }
@@ -344,4 +370,34 @@ fn locate_moved_page_without_matching_body_text() {
         Some(("tree/old.md".into(), 3))
     );
     assert!(locate(tmp.path(), "tree", "tree/old.md", "different").is_err());
+}
+
+#[test]
+fn config_and_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join(".basic-memory")).unwrap();
+    fs::write(
+        root.join(".basic-memory/config.json"),
+        r#"{"projects":{"global":{"mode":"local","path":"~/notes"}}}"#,
+    )
+    .unwrap();
+    assert_eq!(configured_root(root, root).unwrap(), root.join("notes"));
+    fs::write(root.join("current.md"), "v1").unwrap();
+    relocate(root, "current.md", "history/v1.md").unwrap();
+    fs::write(root.join("current.md"), "v2").unwrap();
+    assert!(relocate(root, "current.md", "history/v1.md").is_err());
+    assert_eq!(fs::read_to_string(root.join("current.md")).unwrap(), "v2");
+    assert_eq!(
+        fs::read_to_string(root.join("history/v1.md")).unwrap(),
+        "v1"
+    );
+    assert!(checked(root, "../bad").is_err());
+}
+#[cfg(unix)]
+#[test]
+fn reject_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("/tmp", tmp.path().join("link")).unwrap();
+    assert!(checked(tmp.path(), "link/file.md").is_err());
 }

@@ -4,7 +4,7 @@ Puente local en Rust para clientes MCP por stdio. Accede directamente por HTTPS 
 
 ## Configuración
 
-Con Rust estable y las dependencias nativas de TLS, ejecutar desde una terminal privada en la raíz del proyecto. En Linux se requiere una sesión de escritorio con Secret Service persistente y desbloqueado. En Windows se usa Credential Manager.
+Con Rust estable y Cargo, ejecutar desde una terminal privada en la raíz del proyecto. HTTPS usa Rustls con certificados del sistema. En Linux se requiere una sesión de escritorio con Secret Service persistente y desbloqueado. En Windows se usa Credential Manager.
 
 ```sh
 cargo install --locked --path .
@@ -35,7 +35,9 @@ Devuelve estado de build, resumen de incidencia, metadatos de página, estado de
 
 ### Copias Markdown en Agent Memory Kit
 
-Instalar Basic Memory con AMK y hacer que el ejecutable `basic-memory` esté en el PATH del cliente y de la terminal. Comprobar con `basic-memory tool project-list --local --json` que existe el proyecto local `global`. El puente replica bajo `Projects/Confluence/<sitio>/` el nombre del espacio, los títulos de todos los antecesores en orden y la página como archivo Markdown. Cada sitio se identifica con un código derivado del host y de la ruta base. Por ejemplo, si se abren «Operaciones» y su hija «Despliegue», se obtiene el siguiente árbol.
+El puente escribe directamente desde Rust en el almacén Markdown de AMK. Para elegir una carpeta existente, configurar `AMK_VAULT` con su ruta absoluta en el cliente y la terminal. Si se omite, se busca el proyecto local `global` en la configuración de Basic Memory y, en su ausencia, se utiliza `~/Obsidian/SharedAgentMemory`. La carpeta debe existir. Si se usa Basic Memory, su indexación de cambios externos puede tardar en reflejar las nuevas notas.
+
+El puente replica bajo `Projects/Confluence/<sitio>/` el nombre del espacio, los títulos de todos los antecesores en orden y la página como archivo Markdown. Cada sitio se identifica con un código derivado del host y de la ruta base. Por ejemplo, si se abren «Operaciones» y su hija «Despliegue», se obtiene el siguiente árbol.
 
 ```text
 Ingeniería/
@@ -47,7 +49,7 @@ Ingeniería/
 
 Solo las páginas utilizadas tienen archivo propio. Los antecesores que sirven de ruta se representan con carpetas. Los títulos incompatibles con el sistema de archivos se normalizan y llevan el ID para distinguirlos. Un cambio de ubicación se detecta al volver a acceder a cada página. Si se edita un antecesor, sus descendientes se actualizan cuando se vuelven a consultar. No se sincronizan espacios completos ni se eliminan copias al borrar páginas remotas.
 
-La versión vigente se escribe en el proyecto local `global` con `bm_write` mediante la CLI de Basic Memory. Cuando se obtiene una versión nueva, la anterior se mueve a `Projects/Confluence History/<sitio>/<id>/v<versión>.md` con verificación de checksum. La nota contiene un enlace al original y conserva el Markdown fuente, incluidos los bloques Mermaid, cuando se publica desde el puente. La edición manual del archivo local no publica cambios en Confluence.
+La escritura utiliza un archivo temporal y un bloqueo compartido por los procesos del puente. Al obtener una versión nueva, se comprueba el contenido anterior y se conserva en `Projects/Confluence History/<sitio>/<id>/v<versión>.md`. La nota contiene un enlace al original y conserva el Markdown fuente, incluidos los bloques Mermaid, cuando se publica desde el puente. La edición manual del archivo local no publica cambios en Confluence.
 
 Las búsquedas CQL devuelven metadatos. Abrir una página, incluso mediante `devops_read`, guarda su contenido completo en la memoria compartida. Los permisos de Confluence no se replican en AMK. Limitar la cuenta a contenido apto para los usuarios y agentes de ese proyecto. Eliminar las notas correspondientes para retirar una copia. Volver a abrir la página puede recrearla.
 
@@ -154,7 +156,10 @@ El proceso local carga credenciales mediante la biblioteca AMK. Los clientes con
 ```sh
 cargo test --locked
 cargo build --locked
-python3 smoke.py
 ```
 
-En Linux, `bash tests/desktop.sh` ejecuta la prueba completa con un llavero desechable y HTTPS local. Requiere Basic Memory, OpenSSL, dbus-run-session, gnome-keyring-daemon y python3-pexpect. No ejecutar el archivo Python de esa prueba fuera del script aislado.
+La prueba MCP por stdio se ejecuta con `cargo test`. En Linux, la siguiente prueba adicional utiliza un servidor HTTPS local, un directorio temporal y un llavero desechable. Requiere los servicios del sistema `dbus-run-session` y `gnome-keyring-daemon`.
+
+```sh
+cargo test --locked --test desktop -- --ignored
+```

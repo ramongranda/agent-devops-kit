@@ -1,0 +1,352 @@
+#![cfg(target_os = "linux")]
+#[path = "common/api.rs"]
+mod api;
+mod common;
+use common::{BIN, Mcp};
+use expectrl::{Eof, Expect, Session, process::Termios, session::OsSession};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::Write,
+    process::{Command, Stdio},
+    thread,
+    time::Duration,
+};
+const SERVICES: [&str; 5] = ["jenkins", "jira", "confluence", "github", "sonar"];
+
+fn terminal(args: &[&str]) -> OsSession {
+    let mut cmd = Command::new(BIN);
+    cmd.args(args);
+    let mut session = Session::spawn(cmd).unwrap();
+    session.set_expect_timeout(Some(Duration::from_secs(15)));
+    session
+}
+fn password(p: &mut OsSession, value: &str) {
+    p.expect("API token (hidden):").unwrap();
+    for _ in 0..100 {
+        if !p.is_echo().unwrap() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10))
+    }
+    assert!(!p.is_echo().unwrap());
+    p.send_line(value).unwrap();
+}
+fn setup(server: &str, first: bool) {
+    let mut p = terminal(&["setup"]);
+    for service in SERVICES {
+        if first {
+            p.expect("Configure ").unwrap();
+            p.send_line("y").unwrap();
+            p.expect("HTTPS").unwrap();
+            p.send_line(format!("https://{server}/{service}")).unwrap();
+            if service == "jenkins" {
+                p.expect("user ID:").unwrap();
+                p.send_line("alice").unwrap()
+            }
+            password(&mut p, &format!("fixture-{service}"));
+        } else {
+            p.expect("Enter=reuse").unwrap();
+            p.send_line("").unwrap()
+        }
+        let output = p.expect(format!("{service}: verified")).unwrap();
+        assert!(!String::from_utf8_lossy(output.before()).contains("fixture-"))
+    }
+    p.expect(Eof).unwrap();
+}
+
+#[test]
+#[ignore = "requires a Linux desktop keyring daemon and dbus-run-session"]
+fn desktop() {
+    // The test executable runs itself in a separate bus and empty home.
+    if env::var_os("ADK_TEST_CHILD").is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let status = Command::new("dbus-run-session")
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("SSL_CERT_FILE", dir.path().join("cert.pem"))
+            .env("ADK_TEST_CHILD", "1")
+            .env("PATH", "/usr/bin:/bin")
+            .args(["--"])
+            .arg(env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "desktop", "--nocapture"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let home = dirs::home_dir().unwrap();
+    assert_eq!(home, dirs::runtime_dir().unwrap());
+    assert!(home.starts_with(env::temp_dir()));
+    let vault = home.join("Obsidian/SharedAgentMemory");
+    fs::create_dir_all(&vault).unwrap();
+    let mut daemon = Command::new("gnome-keyring-daemon")
+        .args(["--foreground", "--unlock", "--components=secrets"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    daemon.stdin.take().unwrap().write_all(b"fixture").unwrap();
+    let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    fs::write(home.join("cert.pem"), cert.cert.pem()).unwrap();
+    let http = tiny_http::Server::https(
+        "127.0.0.1:0",
+        tiny_http::SslConfig {
+            certificate: cert.cert.pem().into_bytes(),
+            private_key: cert.key_pair.serialize_pem().into_bytes(),
+        },
+    )
+    .unwrap();
+    let endpoint = http.server_addr().to_string();
+    let state = api::new();
+    let server_state = state.clone();
+    thread::spawn(move || {
+        for r in http.incoming_requests() {
+            api::handle(r, &server_state)
+        }
+    });
+    thread::sleep(Duration::from_millis(500));
+    setup(&endpoint, true);
+    let mut bad = terminal(&["renew", "jira"]);
+    password(&mut bad, "rejected");
+    bad.expect("access denied").unwrap();
+    bad.expect(Eof).unwrap();
+    setup(&endpoint, false);
+    state.lock().unwrap().denied = true;
+    let mut denied = terminal(&["setup"]);
+    for service in SERVICES {
+        denied.expect("Enter=reuse").unwrap();
+        denied
+            .send_line(if service == "sonar" { "" } else { "skip" })
+            .unwrap()
+    }
+    assert!(
+        !String::from_utf8_lossy(denied.expect("access denied").unwrap().before())
+            .contains("API token")
+    );
+    denied.expect(Eof).unwrap();
+    state.lock().unwrap().denied = false;
+    state.lock().unwrap().renewed = true;
+    let mut renew = terminal(&["renew", "jira"]);
+    password(&mut renew, "fixture-renewed");
+    renew.expect("jira: verified").unwrap();
+    renew.expect(Eof).unwrap();
+    setup(&endpoint, false);
+    let mut m = Mcp::start();
+    exercise(&mut m, &state);
+    m.close();
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+}
+
+fn exercise(m: &mut Mcp, state: &api::Shared) {
+    for (request, expected) in [
+        (
+            json!({"service":"jenkins","job":"team/demo","build":3}),
+            "SUCCESS",
+        ),
+        (json!({"service":"jira","issue":"ABC-1"}), "sample"),
+        (
+            json!({"service":"github","owner":"org","repo":"demo","run":9}),
+            "completed",
+        ),
+        (json!({"service":"confluence","page":7}), "Guide"),
+        (json!({"service":"sonar","project":"test"}), "OK"),
+    ] {
+        assert!(
+            m.call("devops_read", json!({"request":request}))
+                .to_string()
+                .contains(expected)
+        );
+    }
+    let log = m.call(
+        "jenkins_log",
+        json!({"job":"team/demo","build":3,"context":true}),
+    );
+    assert!(log.to_string().len() < 600);
+    assert_eq!(
+        log["groups"],
+        json!([{"line":10002,"text":"ERROR compile","count":2,"before":"[redacted]","after":"[redacted]"}])
+    );
+    assert_eq!(log["next_start"], 41000);
+    assert_eq!(log["more_data"], true);
+    let rejected = m.send(
+        "tools/call",
+        json!({"name":"jenkins_log","arguments":{"job":"team/demo","build":3,"start":5}}),
+    );
+    assert!(rejected.to_string().contains("unknown log offset"));
+    let more = m.call(
+        "jenkins_log",
+        json!({"job":"team/demo","build":3,"start":41000,"contains":"WARNING"}),
+    );
+    assert_eq!(more["more_data"], false);
+    assert_eq!(more["groups"][0]["text"], "warning: retry");
+    wiki(m, state);
+    jira(m, state);
+    for entry in walkdir::WalkDir::new(dirs::home_dir().unwrap())
+        .into_iter()
+        .flatten()
+    {
+        if entry.file_type().is_file()
+            && matches!(
+                entry.path().extension().and_then(|s| s.to_str()),
+                Some("md" | "json")
+            )
+        {
+            assert!(
+                !fs::read_to_string(entry.path())
+                    .unwrap()
+                    .contains("fixture-")
+            )
+        }
+    }
+}
+
+fn approve(draft: &Value, answer: &str, expected: &str, after_prompt: impl FnOnce()) {
+    let mut p = terminal(&["approve", draft["approval_id"].as_str().unwrap()]);
+    if !answer.is_empty() {
+        p.expect("to approve:").unwrap();
+        after_prompt();
+        p.send_line(answer).unwrap();
+    }
+    p.expect(expected).unwrap();
+    p.expect(Eof).unwrap();
+}
+
+fn wiki(m: &mut Mcp, state: &api::Shared) {
+    let results = m.call(
+        "confluence_search",
+        json!({"cql":"type=page AND space=\"DOC\"","limit":1}),
+    );
+    assert_eq!(results["next_start"], 1);
+    assert!(results["results"][0].get("body").is_none());
+    let outline = m.call("confluence_page", json!({"page":7}));
+    assert_eq!(outline["outline"][1]["heading"], "Start");
+    assert!(!outline.to_string().contains("private-tail"));
+    let part = m.call(
+        "confluence_page",
+        json!({"page":7,"version":8,"section":1,"chars":4}),
+    );
+    assert_eq!(part["text"], "Hola");
+    assert_eq!(part["next_start"], 4);
+    let append = json!({"action":"append","page":7,"version":8});
+    let draft = m.call(
+        "confluence_preview",
+        json!({"target":append,"markdown":"cancel"}),
+    );
+    approve(&draft, "no", "cancelled", || {});
+    let draft = m.call(
+        "confluence_preview",
+        json!({"target":append,"markdown":"old"}),
+    );
+    approve(&draft, "PUBLISH", "page changed", || {
+        state.lock().unwrap().pages["7"]["version"]["number"] = json!(9)
+    });
+    let home = dirs::home_dir().unwrap();
+    let local = home.join("example.md");
+    fs::write(&local, "**Additional**").unwrap();
+    let prepared = Command::new(BIN)
+        .arg("confluence-draft")
+        .arg(&local)
+        .args(["append", "7", "9"])
+        .output()
+        .unwrap();
+    assert!(prepared.status.success());
+    fs::write(&local, "changed after preview").unwrap();
+    approve(
+        &serde_json::from_slice(&prepared.stdout).unwrap(),
+        "PUBLISH",
+        "Published page",
+        || {},
+    );
+    assert!(
+        state.lock().unwrap().pages["7"]["body"]["storage"]["value"]
+            .as_str()
+            .unwrap()
+            .starts_with("<p>Existing</p><p><strong>Additional")
+    );
+    let draft=m.call("confluence_preview",json!({"target":{"action":"create","space":"DOC","title":"Architecture","parent":7},"markdown":"# Flow\n\n```mermaid\nflowchart LR\n A --> B\n```"}));
+    assert_eq!(draft["png_count"], 1);
+    approve(&draft, "PUBLISH", "Published page", || {});
+    {
+        let s = state.lock().unwrap();
+        let storage = s.pages["8"]["body"]["storage"]["value"].as_str().unwrap();
+        assert!(
+            storage.contains(&s.attachments[0])
+                && storage.contains("<ac:image>")
+                && !storage.contains("flowchart")
+        );
+    }
+    let draft = m.call(
+        "confluence_preview",
+        json!({"target":{"action":"replace","page":8,"version":2},"markdown":"New"}),
+    );
+    approve(&draft, "PUBLISH", "Published page", || {});
+    assert_eq!(
+        state.lock().unwrap().pages["8"]["body"]["storage"]["value"]
+            .as_str()
+            .unwrap()
+            .trim(),
+        "<p>New</p>"
+    );
+    let root = home.join("Obsidian/SharedAgentMemory/Projects");
+    let site = fs::read_dir(root.join("Confluence"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name();
+    let tree = root
+        .join("Confluence")
+        .join(&site)
+        .join("Engineering/Platform");
+    let history = root.join("Confluence History").join(site);
+    assert!(!tree.with_extension("md").exists());
+    assert!(
+        fs::read_to_string(history.join("7/v8.md"))
+            .unwrap()
+            .contains("private-tail")
+    );
+    let guide = fs::read_to_string(tree.join("Guide.md")).unwrap();
+    assert!(guide.contains("Hola") && guide.contains("**Additional**"));
+    let md = fs::read_to_string(history.join("8/v2.md")).unwrap();
+    assert!(md.contains("```mermaid") && md.contains("A --> B"));
+    let md = fs::read_to_string(tree.join("Guide/Architecture.md")).unwrap();
+    assert!(md.contains("New") && !md.contains("mermaid"));
+}
+
+fn jira(m: &mut Mcp, state: &api::Shared) {
+    assert_eq!(
+        m.call("jira_search", json!({"jql":"project = ABC","limit":1}))["next_start"],
+        1
+    );
+    assert_eq!(
+        m.call("jira_transitions", json!({"issue":"ABC-1"}))[0]["id"],
+        "31"
+    );
+    let mut propose =
+        |change: Value| m.call("jira_preview", json!({"issue":"ABC-1","change":change}));
+    let draft = propose(json!({"action":"comment","body":"cancel"}));
+    approve(&draft, "no", "cancelled", || {});
+    approve(&draft, "", "draft missing or consumed", || {});
+    let draft = propose(json!({"action":"edit","summary":"old"}));
+    approve(&draft, "ABC-1", "issue or account changed", || {
+        state.lock().unwrap().ticket["fields"]["updated"] = json!("concurrent")
+    });
+    assert!(state.lock().unwrap().writes.is_empty());
+    let draft =
+        propose(json!({"action":"edit","summary":"updated","description":"new description"}));
+    approve(&draft, "ABC-1", "Jira change verified", || {});
+    assert_eq!(state.lock().unwrap().ticket["fields"]["summary"], "updated");
+    let draft = propose(json!({"action":"comment","body":"sample comment"}));
+    approve(&draft, "ABC-1", "Jira change verified", || {});
+    approve(&draft, "", "draft missing or consumed", || {});
+    let draft = propose(json!({"action":"transition","id":"31"}));
+    approve(&draft, "ABC-1", "Jira change verified", || {});
+    let s = state.lock().unwrap();
+    assert_eq!(s.writes.len(), 3);
+    assert_eq!(s.writes[1]["body"], "sample comment");
+}
