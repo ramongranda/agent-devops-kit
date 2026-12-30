@@ -103,7 +103,15 @@ impl Call {
             .copied()
             .find(|&t| t == request.name.as_ref())
             .unwrap_or("unknown");
-        let target = if operation == "devops_read" {
+        let target = if operation == "devops_diagnose"
+            && request
+                .arguments
+                .as_ref()
+                .and_then(|a| a.get("jira_draft"))
+                .is_some_and(|v| v.is_object())
+        {
+            "jira"
+        } else if operation == "devops_read" {
             request
                 .arguments
                 .as_ref()

@@ -105,6 +105,13 @@ pub fn permit(service: &str) -> Result<File> {
     Ok(guard)
 }
 
+pub fn exclusive_jira_create() -> Result<File> {
+    let dir = profile::directory()?;
+    let guard = lock(&dir, true)?;
+    Policy::read(&dir)?.require("jira")?;
+    Ok(guard)
+}
+
 fn set(dir: &Path, mode: Mode, service: Option<&str>) -> Result<Policy> {
     if !matches!(service, None | Some("jira" | "confluence")) {
         return Err(USAGE);

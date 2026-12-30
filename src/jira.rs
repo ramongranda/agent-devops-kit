@@ -1,6 +1,8 @@
+mod incident;
 use crate::config::{Connection, Result, ask};
 use crate::drafts::{self, TTL, fresh, now};
 use amk_vault::Secret;
+pub use incident::Target;
 use reqwest::{Client, Method, redirect::Policy};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -221,8 +223,17 @@ impl Proposal {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Pending {
+    Change(Draft),
+    Create(incident::Create),
+}
 pub async fn approve(id: &str) -> Result<()> {
-    let draft: Draft = drafts::consume("jira", id)?;
+    let draft = match drafts::consume("jira", id)? {
+        Pending::Change(d) => d,
+        Pending::Create(d) => return d.approve().await,
+    };
     fresh(draft.created)?;
     let p = draft.proposal;
     p.validate()?;

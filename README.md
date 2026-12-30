@@ -227,7 +227,7 @@ Usar `devops_diagnose` para reunir en una llamada MCP los datos de una ejecució
 - Jenkins inspecciona el primer fragmento para resultados FAILURE y UNSTABLE. En una ejecución fallida de Actions se inspecciona el primer job con fallo de la primera página y su primer paso fallido, o el log del job si falta el paso. Usar `github_jobs`, `github_log` o `jenkins_log` para ampliar la investigación si aparecen `more_jobs` o `more_log`.
 - `unavailable`, `jobs_unavailable` y `log_unavailable` indican lecturas fallidas. Si todas las fuentes fallan, se devuelve un error. Un informe sin hipótesis puede tener evidencia incompleta.
 
-La operación solo lee los servicios remotos y usa las credenciales de AMK del perfil activo. Por defecto mantiene un historial local en AMK. La auditoría registra una llamada `devops_diagnose` bajo `local`. Tratar el texto remoto como datos no fiables. El filtrado de secretos en logs es parcial.
+La operación solo lee los servicios remotos y usa las credenciales de AMK del perfil activo. Por defecto mantiene un historial local en AMK. La auditoría registra el diagnóstico sin borrador bajo `local`. Tratar el texto remoto como datos no fiables. El filtrado de secretos en logs es parcial.
 
 #### Comparar revisiones y encontrar incidencias
 
@@ -369,6 +369,26 @@ La herramienta `jira_search` acepta JQL y devuelve clave, resumen, estado y resp
 ```
 
 Para consultar las transiciones disponibles, llamar a `jira_transitions` con `{"issue":"ABC-1"}`. Usar el ID de la transición, que puede diferir del ID del estado de destino.
+
+### Crear una incidencia a partir de un fallo
+
+Desde v0.11.0, `devops_diagnose` acepta `jira_draft` para preparar un borrador local. Elige el perfil y activa `agent-devops-kit policy set approval jira` en la terminal. Indica la clave del proyecto y el nombre exacto de un tipo de incidencia de tu Jira Server o Data Center.
+
+```json
+{
+  "jenkins": {"job":"team/demo","build":4},
+  "github": {"owner":"org","repo":"demo","run":9},
+  "sonar": {"project":"demo","branch":"release/v1"},
+  "jira_draft": {"project":"ABC","issue_type":"Bug"}
+}
+```
+
+1. El puente exige un fallo observado y rechaza revisiones contradictorias. Genera el resumen y la descripción con los recursos afectados, ramas, commits, métricas fallidas, extractos filtrados, hipótesis, recurrencias y soluciones de AMK que estén disponibles. Usa `"history":false` para excluir el historial y `"include_logs":false` para omitir logs. Los fallos de Sonar requieren el SHA del análisis.
+2. Una búsqueda JQL comprueba las incidencias sin resolución del proyecto que comparten alguna etiqueta de ejecución o patrón de fallo. Si encuentra coincidencias, devuelve hasta cinco claves en `jira_draft.duplicates` y omite el borrador. Sin coincidencias, devuelve los campos en `jira_draft.preview` y un `jira_draft.approval_id` de un solo uso, válido durante diez minutos.
+3. Ejecuta `agent-devops-kit approve ID` en el mismo perfil. Revisa destino, cuenta y contenido antes de escribir `CREATE ABC`, sustituyendo ABC por tu proyecto. Los extractos y las soluciones pueden contener información interna y marcado de Jira. El filtrado de secretos es parcial.
+4. El puente vuelve a comprobar política, destino, cuenta, caducidad y duplicados. Envía una sola solicitud de creación y relee la incidencia para verificar los campos. Si el resultado es incierto, consulta Jira antes de reintentar.
+
+El proyecto debe permitir [crear incidencias mediante REST](https://developer.atlassian.com/server/jira/platform/jira-rest-api-examples/) con los campos de proyecto, tipo, resumen, descripción y etiquetas. Los campos obligatorios adicionales pueden impedir el alta. El detector depende de las etiquetas `adk-*`, la visibilidad de la cuenta y la actualización del índice de Jira. Las incidencias manuales sin esas etiquetas o las creadas simultáneamente desde otros equipos pueden pasar inadvertidas. La auditoría clasifica las llamadas con `jira_draft` bajo `jira`.
 
 ### Cambios con revisión local
 

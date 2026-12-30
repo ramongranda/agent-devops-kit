@@ -15,11 +15,11 @@ pub fn enabled() -> bool {
     std::env::var_os("ADK_DIAGNOSTIC_HISTORY").is_none_or(|v| v != "0")
 }
 
-fn digest(value: impl AsRef<[u8]>) -> String {
+pub(crate) fn digest(value: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(value))[..24].to_owned()
 }
 
-fn fingerprint(
+pub(crate) fn fingerprint(
     profile: &str,
     c: &Connection,
     service: &str,

@@ -10,6 +10,9 @@ pub struct State {
     pub live: bool,
     pub refuse_log: bool,
     pub jira_reads: usize,
+    pub incident: Option<Value>,
+    pub create_count: usize,
+    pub incident_conflict: bool,
     pub page_bodies: usize,
     pub page_checks: usize,
     pub page_denied: bool,
@@ -29,6 +32,9 @@ pub fn new() -> Shared {
         live: false,
         refuse_log: false,
         jira_reads: 0,
+        incident: None,
+        create_count: 0,
+        incident_conflict: false,
         page_bodies: 0,
         page_checks: 0,
         page_denied: false,
@@ -275,6 +281,23 @@ pub fn handle(mut r: Request, state: &Shared) {
                 response.add_header(Header::from_bytes("X-More-Data", "true").unwrap())
             }
             return r.respond(response).unwrap();
+        }
+        ("GET", "/jira/rest/api/2/search") if url.contains("adk-") => {
+            assert!(url.contains("project+%3D+%22ABC%22+AND+resolution+IS+EMPTY+AND+labels+IN"));
+            if s.incident.is_some() || s.incident_conflict {
+                json!({"total":1,"issues":[{"key":"ABC-2"}]})
+            } else {
+                json!({"total":0,"issues":[]})
+            }
+        }
+        ("POST", "/jira/rest/api/2/issue") => {
+            s.create_count += 1;
+            s.incident = Some(body()["fields"].clone());
+            status = 201;
+            json!({"key":"ABC-2","id":"102"})
+        }
+        ("GET", "/jira/rest/api/2/issue/ABC-2") => {
+            json!({"key":"ABC-2","id":"102","fields":s.incident.as_ref().unwrap()})
         }
         ("GET", "/jira/rest/api/2/search") => json!({"issues":[s.ticket],"total":2}),
         ("GET", "/jira/rest/api/2/issue/ABC-1") => {

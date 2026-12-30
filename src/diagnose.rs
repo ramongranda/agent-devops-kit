@@ -20,6 +20,8 @@ pub struct Request {
     include_logs: Option<bool>,
     /// Match and record failure fingerprints in the shared AMK vault. Defaults to true.
     history: Option<bool>,
+    /// Prepare a local Jira creation draft after checking unresolved duplicates. Human CLI approval required.
+    jira_draft: Option<crate::jira::Target>,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -191,6 +193,9 @@ fn correlate(evidence: &Value) -> Value {
 
 impl Request {
     pub async fn run(self) -> Result<String> {
+        if let Some(target) = &self.jira_draft {
+            target.validate()?;
+        }
         let history = self.history.unwrap_or(true) && crate::history::enabled();
         let resources = json!({"jenkins":self.jenkins.as_ref().map(|b|&b.job),"github":self.github.as_ref().map(|r|(&r.owner,&r.repo)),"sonar":self.sonar.as_ref().map(|p|&p.project)});
         let discover = self.lookup_jira && self.jira.is_none();
@@ -267,6 +272,9 @@ impl Request {
         report["evidence"] = evidence;
         if !missing.is_empty() {
             report["unavailable"] = json!(missing);
+        }
+        if let Some(target) = self.jira_draft {
+            report["jira_draft"] = target.preview(&report, &resources).await?;
         }
         Ok(report.to_string())
     }

@@ -284,6 +284,7 @@ fn exercise(m: &mut Mcp, state: &api::Shared) {
     policies(m, state);
     wiki(m, state);
     jira(m, state);
+    create_incident(m, state);
     for entry in walkdir::WalkDir::new(dirs::home_dir().unwrap())
         .into_iter()
         .flatten()
@@ -610,6 +611,11 @@ fn policies(m: &mut Mcp, state: &api::Shared) {
         assert!(v.to_string().contains("read-only profile policy"));
     };
     denied(m, "jira_preview", &jira);
+    denied(
+        m,
+        "devops_diagnose",
+        &json!({"github":{"owner":"org","repo":"demo","run":9},"jira_draft":{"project":"ABC","issue_type":"Bug"}}),
+    );
     denied(m, "confluence_preview", &wiki);
     let output = Command::new(BIN)
         .args(["confluence-draft", "missing.md", "append", "7", "8"])
@@ -930,4 +936,81 @@ fn history(m: &mut Mcp, report: &Value) {
     assert_eq!(conflict["history"]["jenkins"]["unavailable"], true);
     assert_eq!(conflict["evidence"]["jenkins"]["result"], "FAILURE");
     assert_eq!(fs::read_to_string(path).unwrap(), "keep this edit");
+}
+
+fn create_incident(m: &mut Mcp, state: &api::Shared) {
+    let target = json!({"project":"ABC","issue_type":"Bug"});
+    let args = json!({"github":{"owner":"org","repo":"demo","run":9},"sonar":{"project":"test","branch":"release/v1"},"jira_draft":target});
+    let good=m.send("tools/call",json!({"name":"devops_diagnose","arguments":{"jenkins":{"job":"team/demo","build":3},"jira_draft":target}}));
+    assert_eq!(good["isError"], true);
+    assert!(good.to_string().contains("no diagnosed failure"));
+    let history = m.call("devops_diagnose", json!({"github":args["github"]}));
+    let id = history["history"]["github"]["id"].as_str().unwrap();
+    let mut resolve = terminal(&["resolve", id]);
+    resolve.expect("Verified solution").unwrap();
+    resolve.send_line("Rebuild generated files").unwrap();
+    resolve.expect("Type yes").unwrap();
+    resolve.send_line("yes").unwrap();
+    resolve.expect("AMK updated").unwrap();
+    resolve.expect(Eof).unwrap();
+    let compact = m.call(
+        "devops_diagnose",
+        json!({"github":args["github"],"jira_draft":target,"history":false,"include_logs":false}),
+    );
+    let draft = &compact["jira_draft"];
+    assert_eq!(draft["preview"]["labels"].as_array().unwrap().len(), 1);
+    assert!(!draft.to_string().contains("Rebuild generated files"));
+    approve(draft, "no", "cancelled", || {});
+    let mut preview = || m.call("devops_diagnose", args.clone())["jira_draft"].clone();
+    let d = preview();
+    let fields = &d["preview"];
+    assert_eq!(fields["project"]["key"], "ABC");
+    assert_eq!(fields["issuetype"]["name"], "Bug");
+    assert_eq!(fields["labels"].as_array().unwrap().len(), 4);
+    let text = fields["description"].as_str().unwrap();
+    for word in [
+        "compile",
+        "Apariciones en AMK",
+        "Rebuild generated files",
+        "new_coverage",
+        &"a".repeat(40),
+    ] {
+        assert!(text.contains(word));
+    }
+    for secret in ["private-message", "hidden", "fixture-"] {
+        assert!(!text.contains(secret));
+    }
+    approve(&d, "no", "cancelled", || {});
+    approve(&d, "", "draft missing or consumed", || {});
+    let blocked = preview();
+    let set = |mode: &str| {
+        assert!(
+            Command::new(BIN)
+                .args(["policy", "set", mode, "jira"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        )
+    };
+    approve(&blocked, "CREATE ABC", "read-only profile policy", || {
+        set("read-only")
+    });
+    set("approval");
+    let race = preview();
+    approve(&race, "CREATE ABC", "duplicate Jira issue found", || {
+        state.lock().unwrap().incident_conflict = true;
+    });
+    let duplicate = preview();
+    assert_eq!(duplicate, json!({"duplicates":["ABC-2"]}));
+    state.lock().unwrap().incident_conflict = false;
+    assert_eq!(state.lock().unwrap().create_count, 0);
+    let first = preview();
+    let second = preview();
+    approve(&first, "CREATE ABC", "Jira issue verified ABC-2", || {});
+    approve(&second, "", "duplicate Jira issue found", || {});
+    assert_eq!(preview(), duplicate);
+    let s = state.lock().unwrap();
+    assert_eq!(s.create_count, 1);
+    assert_eq!(s.incident.as_ref().unwrap(), &first["preview"]);
 }
