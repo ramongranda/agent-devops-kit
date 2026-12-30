@@ -15,6 +15,7 @@ mod policy;
 mod profile;
 mod publish;
 mod read;
+mod revision;
 mod sonar;
 mod update;
 use rmcp::{

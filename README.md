@@ -211,7 +211,7 @@ Devuelve estado de build, resumen de incidencia, metadatos de página, estado de
 
 ### Diagnóstico de fallos
 
-Usar `devops_diagnose` para reunir en una llamada MCP los datos de una ejecución conocida. Indicar al menos uno de `jenkins`, `github` o `sonar`. Se puede añadir la clave de una incidencia en `jira`. Elegir recursos que correspondan a la misma investigación. El puente consulta los estados actuales en paralelo y no comprueba que las ejecuciones y el análisis de Sonar pertenezcan al mismo commit.
+Usar `devops_diagnose` para reunir en una llamada MCP los datos de una ejecución conocida. Indicar al menos uno de `jenkins`, `github` o `sonar`. Se puede añadir la clave de una incidencia en `jira`. Elegir recursos que correspondan a la misma investigación. El puente consulta en paralelo los estados actuales y compara las revisiones disponibles.
 
 ```json
 {
@@ -228,6 +228,20 @@ Usar `devops_diagnose` para reunir en una llamada MCP los datos de una ejecució
 - `unavailable`, `jobs_unavailable` y `log_unavailable` indican lecturas fallidas. Si todas las fuentes fallan, se devuelve un error. Un informe sin hipótesis puede tener evidencia incompleta.
 
 La operación es de solo lectura y usa las credenciales de AMK del perfil activo. La auditoría registra una llamada `devops_diagnose` bajo `local`. Tratar el texto remoto como datos no fiables. El filtrado de secretos en logs es parcial.
+
+#### Comparar revisiones y encontrar incidencias
+
+`revision.sha` y `revision.branch` se calculan por separado. `match` requiere al menos dos fuentes disponibles y coincidencia de todas las que devolvieron evidencia de CI o Sonar. `mismatch` indica valores distintos y `unknown` indica falta de datos. Revisar también `unavailable`. Una rama compartida puede contener varios commits.
+
+- Jenkins usa el SHA completo de `lastBuiltRevision` cuando el [plugin Git](https://javadoc.jenkins.io/plugin/git/hudson/plugins/git/util/BuildData.html) lo expone sin ambigüedad. Para un build fallido o inestable intenta leer el inmediatamente anterior del mismo job. Si fue exitoso en la misma rama y ambos SHA están disponibles, `since_success` distingue `changed_commit` de `same_commit`. Se devuelven hasta cinco SHA en `changes`. Solo se propone `candidate_commit` cuando hay un único cambio completo que coincide con la nueva revisión. Es una pista para revisar el diff. Una dependencia o el entorno también pueden explicar el fallo.
+- Actions aporta la rama y el SHA de la ejecución. SonarQube busca el último análisis del proyecto y la rama solicitada. Solo asigna su revisión si consigue leer el quality gate por ID de análisis. Si falla, consulta el estado del proyecto sin atribuirle un commit.
+- `issue_keys` muestra posibles claves de Jira extraídas de ramas y mensajes de commit de Jenkins y Actions. Los mensajes completos se quedan fuera del informe. Se reconocen claves en mayúsculas como `ABC-123`. Confirmar que la referencia sea pertinente.
+
+Para consultar una única clave detectada, activar `lookup_jira` en la llamada. Por defecto la detección es local. Un valor explícito de `jira` tiene prioridad. Se omite la consulta automática si hay varias claves, cambios incompletos o SHA contradictorios. La opción permite que los metadatos Git seleccionen una incidencia de solo lectura en el Jira del perfil.
+
+```json
+{"jenkins":{"job":"team/demo","build":4},"github":{"owner":"org","repo":"demo","run":9},"lookup_jira":true,"include_logs":false}
+```
 
 ### Caché y respuestas condicionales
 

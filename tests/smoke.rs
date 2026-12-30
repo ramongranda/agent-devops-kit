@@ -7,7 +7,14 @@ fn stdio() {
     for (name, fields) in [
         (
             "devops_diagnose",
-            &["jenkins", "github", "sonar", "jira", "include_logs"][..],
+            &[
+                "jenkins",
+                "github",
+                "sonar",
+                "jira",
+                "include_logs",
+                "lookup_jira",
+            ][..],
         ),
         (
             "devops_read",

@@ -1,4 +1,4 @@
-//! Bounded, read-only triage. Remote text never chooses additional resources.
+//! Bounded, read-only triage. Optional Jira discovery accepts a single validated issue key.
 use crate::{actions, config::Result, log, read::Read};
 use rmcp::schemars;
 use serde::Deserialize;
@@ -13,6 +13,9 @@ pub struct Request {
     sonar: Option<Project>,
     /// Exact Jira issue key.
     jira: Option<String>,
+    /// Read one unambiguous Jira key found in SCM metadata when jira is absent. Defaults to false.
+    #[serde(default)]
+    lookup_jira: bool,
     /// Include up to two filtered error groups per failed CI run. Defaults to true.
     include_logs: Option<bool>,
 }
@@ -67,7 +70,7 @@ impl Build {
                 job: self.job.clone(),
                 build: self.build,
             }
-            .run(Default::default())
+            .diagnostic()
             .await,
         )?;
         if out["build"] != self.build {
@@ -90,7 +93,7 @@ impl Run {
                 repo: self.repo.clone(),
                 run: self.run,
             }
-            .run(Default::default())
+            .diagnostic()
             .await,
         )?;
         if !matches!(
@@ -186,6 +189,7 @@ fn correlate(evidence: &Value) -> Value {
 
 impl Request {
     pub async fn run(self) -> Result<String> {
+        let discover = self.lookup_jira && self.jira.is_none();
         let logs = self.include_logs.unwrap_or(true);
         if self.jenkins.is_none() && self.github.is_none() && self.sonar.is_none() {
             return Err("provide a Jenkins build, GitHub run or Sonar project");
@@ -216,21 +220,11 @@ impl Request {
                         project: s.project,
                         branch: s.branch,
                     }
-                    .run(Default::default())
+                    .diagnostic()
                     .await,
                 ))
             },
-            async {
-                let mut result = parse(
-                    Read::Jira { issue: self.jira? }
-                        .run(Default::default())
-                        .await,
-                );
-                if let Ok(v) = &mut result {
-                    v.as_object_mut()?.remove("assignee");
-                }
-                Some(result)
-            }
+            async { Some(parse(Read::Jira { issue: self.jira? }.diagnostic().await)) }
         );
         let mut evidence = json!({});
         let mut missing = Vec::new();
@@ -249,7 +243,20 @@ impl Request {
         if evidence == json!({}) {
             return Err("diagnostic sources unavailable, run doctor");
         }
+        let revision = crate::revision::compare(&evidence);
+        if discover
+            && revision["sha"] != "mismatch"
+            && let Some(issue) = crate::revision::unique_issue(&evidence)
+        {
+            match parse(Read::Jira { issue }.diagnostic().await) {
+                Ok(ticket) => {
+                    evidence["jira"] = ticket;
+                }
+                Err(_) => missing.push("jira"),
+            }
+        }
         let mut report = correlate(&evidence);
+        report["revision"] = revision;
         report["evidence"] = evidence;
         if !missing.is_empty() {
             report["unavailable"] = json!(missing);

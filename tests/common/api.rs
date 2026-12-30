@@ -217,14 +217,20 @@ pub fn handle(mut r: Request, state: &Shared) {
                 ]})
             }
         }
+        ("GET", "/sonar/api/project_analyses/search") if url.contains("branch=release%2Fv1") => {
+            json!({"analyses":[{"key":"build-42","revision":"a".repeat(40)}]})
+        }
+        ("GET", "/sonar/api/project_analyses/search") => {
+            return r.respond(Response::empty(403)).unwrap();
+        }
         ("GET", "/sonar/api/qualitygates/project_status") => {
-            if url.contains("branch=release%2Fv1") {
+            if url.contains("branch=release%2Fv1") || url.ends_with("?analysisId=build-42") {
                 return r.respond(Response::from_string(json!({"projectStatus":{"status":"ERROR","conditions":[{"status":"ERROR","metricKey":"new_coverage"}]}}).to_string())).unwrap();
             }
             json!({"projectStatus":{"status":"OK"}})
         }
         ("GET", "/github/repos/org/demo/actions/runs/9") => {
-            json!({"status":"completed","conclusion":"failure","head_sha":"abc123"})
+            json!({"status":"completed","conclusion":"failure","head_sha":"a".repeat(40),"head_branch":"release/v1","head_commit":{"message":"ABC-1 private-message"}})
         }
         ("GET", "/github/repos/org/demo/actions/runs/10") => {
             return r
@@ -232,7 +238,7 @@ pub fn handle(mut r: Request, state: &Shared) {
                 .unwrap();
         }
         ("GET", "/jenkins/job/team/job/demo/4/api/json") => {
-            json!({"number":4,"building":false,"result":"FAILURE","duration":456})
+            json!({"number":4,"building":false,"result":"FAILURE","duration":456,"actions":[{"lastBuiltRevision":{"SHA1":"a".repeat(40),"branch":[{"name":"origin/release/v1"}]}}],"previousBuild":{"number":3},"changeSets":[{"items":[{"commitId":"a".repeat(40),"msg":"ABC-1 private-message"}]}]})
         }
         ("GET", "/jenkins/job/team/job/demo/4/logText/progressiveText") => {
             let text =
@@ -244,7 +250,7 @@ pub fn handle(mut r: Request, state: &Shared) {
                 .unwrap();
         }
         ("GET", "/jenkins/job/team/job/demo/3/api/json") => {
-            json!({"number":3,"building":false,"result":"SUCCESS","duration":123})
+            json!({"number":3,"building":false,"result":"SUCCESS","duration":123,"actions":[{"lastBuiltRevision":{"SHA1":"b".repeat(40),"branch":[{"name":"origin/release/v1"}]}}]})
         }
         ("GET", "/jenkins/job/team/job/demo/3/logText/progressiveText") => {
             let first = url.ends_with("?start=0");

@@ -36,12 +36,18 @@ pub(crate) fn segment(s: &str) -> Result<&str> {
     }
     Ok(s)
 }
-fn short(v: &Value) -> String {
+pub(crate) fn short(v: &Value) -> String {
     v.as_str().unwrap_or("").chars().take(240).collect()
 }
 
 impl Read {
     pub async fn run(self, options: crate::cache::Options) -> Result<String> {
+        self.fetch(options, false).await
+    }
+    pub async fn diagnostic(self) -> Result<String> {
+        self.fetch(Default::default(), true).await
+    }
+    async fn fetch(self, options: crate::cache::Options, diagnostic: bool) -> Result<String> {
         options.validate()?;
         let service = match self {
             Self::Jenkins { .. } => "jenkins",
@@ -65,6 +71,11 @@ impl Read {
         }
         let out = match self {
             Self::Jenkins { job, build } => {
+                if diagnostic {
+                    return crate::revision::jenkins(&c, &token, &job, build)
+                        .await
+                        .map(|v| v.to_string());
+                }
                 let b =
                     agent_devops_kit::build_status(&c.base, &c.user, &token, &job, build).await?;
                 json!({"build":b.number,"running":b.building,"result":b.result,"duration_ms":b.duration})
@@ -75,10 +86,20 @@ impl Read {
                         service,
                         &token,
                         &format!("rest/api/2/issue/{}", segment(&issue)?),
-                        &[("fields", "summary,status,assignee")],
+                        &[(
+                            "fields",
+                            if diagnostic {
+                                "summary,status"
+                            } else {
+                                "summary,status,assignee"
+                            },
+                        )],
                     )
                     .await?;
                 let f = &v["fields"];
+                if diagnostic {
+                    return Ok(json!({"key":short(&v["key"]),"summary":short(&f["summary"]),"status":short(&f["status"]["name"])}).to_string());
+                }
                 json!({"key":short(&v["key"]),"summary":short(&f["summary"]),"status":short(&f["status"]["name"]),"assignee":short(&f["assignee"]["displayName"])})
             }
             Self::Confluence { .. } => unreachable!(),
@@ -95,14 +116,23 @@ impl Read {
                         &[],
                     )
                     .await?;
+                if diagnostic {
+                    return crate::revision::github(&v, run, &token).map(|v| v.to_string());
+                }
                 json!({"run":run,"status":short(&v["status"]),"conclusion":short(&v["conclusion"]),"sha":short(&v["head_sha"])})
             }
             Self::Sonar { project, branch } => {
                 let mut params = vec![("projectKey", project.as_str())];
                 crate::sonar::branch_query(branch.as_deref(), &mut params)?;
-                let v = c
-                    .get(service, &token, "api/qualitygates/project_status", &params)
-                    .await?;
+                let (v, revision) = if diagnostic {
+                    crate::revision::gate(&c, &token, &params).await?
+                } else {
+                    (
+                        c.get(service, &token, "api/qualitygates/project_status", &params)
+                            .await?,
+                        None,
+                    )
+                };
                 let gate = &v["projectStatus"];
                 let failed: Vec<_> = gate["conditions"]
                     .as_array()
@@ -112,7 +142,16 @@ impl Read {
                     .take(8)
                     .map(|c| short(&c["metricKey"]))
                     .collect();
-                json!({"status":short(&gate["status"]),"failed":failed})
+                let mut out = json!({"status":short(&gate["status"]),"failed":failed});
+                if diagnostic {
+                    if let Some(sha) = revision {
+                        out["sha"] = json!(sha);
+                    }
+                    if let Some(branch) = branch {
+                        out["branch"] = json!(branch);
+                    }
+                }
+                out
             }
         };
         if options.max_age_seconds.is_some() || options.if_none_match.is_some() {

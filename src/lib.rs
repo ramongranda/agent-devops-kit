@@ -81,6 +81,22 @@ async fn bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8
     Ok(bytes)
 }
 
+pub async fn build_revision(
+    base: &str,
+    user: &str,
+    token: &str,
+    job: &str,
+    number: u64,
+) -> Result<serde_json::Value, &'static str> {
+    let mut url = build_url(base, user, token, job, number)?;
+    url.path_segments_mut()
+        .map_err(|_| "invalid host")?
+        .extend(["api", "json"]);
+    url.query_pairs_mut().append_pair("tree","number,building,result,duration,previousBuild[number],actions[lastBuiltRevision[SHA1,branch[name]]],changeSets[items[commitId,msg]{0,6}]{0,2}");
+    let bytes = bounded(fetch(url, user, token).await?, 128 * 1024).await?;
+    serde_json::from_slice(&bytes).map_err(|_| "invalid Jenkins response")
+}
+
 pub async fn build_status(
     base: &str,
     user: &str,

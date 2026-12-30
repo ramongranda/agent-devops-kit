@@ -799,6 +799,29 @@ fn diagnose(m: &mut Mcp, state: &api::Shared) {
         "jira":"ABC-1","sonar":{"project":"test","branch":"release/v1"}});
     let report = m.call("devops_diagnose", args.clone());
     let e = &report["evidence"];
+    assert_eq!(report["revision"], json!({"sha":"match","branch":"match"}));
+    assert_eq!(e["jenkins"]["since_success"], "changed_commit");
+    assert_eq!(e["jenkins"]["candidate_commit"], "a".repeat(40));
+    assert_eq!(e["jenkins"]["previous"]["build"], 3);
+    assert_eq!(e["sonar"]["sha"], "a".repeat(40));
+    assert!(!report.to_string().contains("private-message"));
+    let mut auto = json!({"github":args["github"],"include_logs":false});
+    let before = state.lock().unwrap().jira_reads;
+    let found = m.call("devops_diagnose", auto.clone());
+    assert_eq!(found["evidence"]["github"]["issue_keys"], json!(["ABC-1"]));
+    assert_eq!(state.lock().unwrap().jira_reads, before);
+    auto["lookup_jira"] = json!(true);
+    assert_eq!(
+        m.call("devops_diagnose", auto)["evidence"]["jira"]["key"],
+        "ABC-1"
+    );
+    assert_eq!(state.lock().unwrap().jira_reads, before + 1);
+    let mismatch=m.call("devops_diagnose",json!({"github":args["github"],"jenkins":{"job":"team/demo","build":3},"lookup_jira":true,"include_logs":false}));
+    assert_eq!(mismatch["revision"]["sha"], "mismatch");
+    assert!(mismatch["evidence"].get("jira").is_none());
+    let fallback = m.call("devops_diagnose", json!({"sonar":{"project":"test"}}));
+    assert_eq!(fallback["evidence"]["sonar"]["status"], "OK");
+    assert!(fallback["evidence"]["sonar"].get("sha").is_none());
     assert_eq!(
         report["hypotheses"],
         json!({"quality_gate":["jenkins","sonar"],"compilation":["jenkins","github"]})
