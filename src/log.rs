@@ -42,7 +42,7 @@ pub struct Filter {
 }
 
 static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").unwrap());
-static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
     r"(?i)authorization|bearer\s+|basic\s+[a-z0-9+/]{8}|password|passwd|secret|token|api[_-]?key|cookie|private key|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|https?://[^/\s]+@|[a-z0-9_+/=-]{40,}"
 ).unwrap()

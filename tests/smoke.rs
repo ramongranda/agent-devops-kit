@@ -14,6 +14,7 @@ fn stdio() {
                 "jira",
                 "include_logs",
                 "lookup_jira",
+                "history",
             ][..],
         ),
         (

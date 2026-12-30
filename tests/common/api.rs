@@ -237,10 +237,17 @@ pub fn handle(mut r: Request, state: &Shared) {
                 .respond(Response::from_string("private-body").with_status_code(403))
                 .unwrap();
         }
+        ("GET", "/jenkins/job/team/job/demo/5/api/json") => {
+            json!({"number":5,"building":false,"result":"FAILURE","duration":231,"actions":[{"lastBuiltRevision":{"SHA1":"c".repeat(40),"branch":[{"name":"origin/release/v1"}]}}]})
+        }
         ("GET", "/jenkins/job/team/job/demo/4/api/json") => {
             json!({"number":4,"building":false,"result":"FAILURE","duration":456,"actions":[{"lastBuiltRevision":{"SHA1":"a".repeat(40),"branch":[{"name":"origin/release/v1"}]}}],"previousBuild":{"number":3},"changeSets":[{"items":[{"commitId":"a".repeat(40),"msg":"ABC-1 private-message"}]}]})
         }
-        ("GET", "/jenkins/job/team/job/demo/4/logText/progressiveText") => {
+        (
+            "GET",
+            "/jenkins/job/team/job/demo/4/logText/progressiveText"
+            | "/jenkins/job/team/job/demo/5/logText/progressiveText",
+        ) => {
             let text =
                 "password=hidden\nERROR compile ABC-1\nERROR Quality Gate failed\nERROR other\n";
             return r

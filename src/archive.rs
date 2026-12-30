@@ -62,7 +62,7 @@ pub async fn root() -> Result<&'static PathBuf> {
 }
 
 // Reject links and path traversal inside the vault, including existing leaf files.
-fn checked(root: &Path, relative: &str) -> Result<PathBuf> {
+pub(crate) fn checked(root: &Path, relative: &str) -> Result<PathBuf> {
     let mut path = root.to_path_buf();
     for component in Path::new(relative).components() {
         let std::path::Component::Normal(name) = component else {
@@ -78,7 +78,7 @@ fn checked(root: &Path, relative: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
+pub(crate) fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let parent = path.parent().ok_or(ERROR)?;
     fs::create_dir_all(parent).map_err(|_| ERROR)?;
     let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|_| ERROR)?;
@@ -159,7 +159,17 @@ fn page_path(v: &Value, page: u64) -> Result<String> {
     Ok(parts.join("/"))
 }
 
-static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) fn lock_file(root: &Path) -> Result<fs::File> {
+    let file_lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(checked(root, ".agent-devops-kit.lock")?)
+        .map_err(|_| ERROR)?;
+    fs2::FileExt::try_lock_exclusive(&file_lock).map_err(|_| "AMK busy, retry later")?;
+    Ok(file_lock)
+}
 
 fn locate(
     root: &std::path::Path,
@@ -235,13 +245,7 @@ async fn mirror(
     }
     let _guard = LOCK.lock().await;
     let target = checked(root, &dest)?;
-    let file_lock = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(checked(root, ".agent-devops-kit.lock")?)
-        .map_err(|_| ERROR)?;
-    fs2::FileExt::try_lock_exclusive(&file_lock).map_err(|_| "AMK busy, retry later")?;
+    let _file_lock = lock_file(root)?;
     let mut previous = None;
     if let Some((old, rev)) = locate(root, &tree, &dest, &marker)? {
         if rev > version {

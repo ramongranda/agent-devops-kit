@@ -18,6 +18,8 @@ pub struct Request {
     lookup_jira: bool,
     /// Include up to two filtered error groups per failed CI run. Defaults to true.
     include_logs: Option<bool>,
+    /// Match and record failure fingerprints in the shared AMK vault. Defaults to true.
+    history: Option<bool>,
 }
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -189,6 +191,8 @@ fn correlate(evidence: &Value) -> Value {
 
 impl Request {
     pub async fn run(self) -> Result<String> {
+        let history = self.history.unwrap_or(true) && crate::history::enabled();
+        let resources = json!({"jenkins":self.jenkins.as_ref().map(|b|&b.job),"github":self.github.as_ref().map(|r|(&r.owner,&r.repo)),"sonar":self.sonar.as_ref().map(|p|&p.project)});
         let discover = self.lookup_jira && self.jira.is_none();
         let logs = self.include_logs.unwrap_or(true);
         if self.jenkins.is_none() && self.github.is_none() && self.sonar.is_none() {
@@ -257,6 +261,9 @@ impl Request {
         }
         let mut report = correlate(&evidence);
         report["revision"] = revision;
+        if history {
+            crate::history::record(&mut report, &resources, &evidence).await;
+        }
         report["evidence"] = evidence;
         if !missing.is_empty() {
             report["unavailable"] = json!(missing);

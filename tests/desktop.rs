@@ -799,6 +799,7 @@ fn diagnose(m: &mut Mcp, state: &api::Shared) {
         "jira":"ABC-1","sonar":{"project":"test","branch":"release/v1"}});
     let report = m.call("devops_diagnose", args.clone());
     let e = &report["evidence"];
+    history(m, &report);
     assert_eq!(report["revision"], json!({"sha":"match","branch":"match"}));
     assert_eq!(e["jenkins"]["since_success"], "changed_commit");
     assert_eq!(e["jenkins"]["candidate_commit"], "a".repeat(40));
@@ -854,4 +855,79 @@ fn diagnose(m: &mut Mcp, state: &api::Shared) {
     assert_eq!(denied["isError"], true);
     assert!(!denied.to_string().contains("private-body"));
     assert_eq!(writes, state.lock().unwrap().writes.len());
+}
+
+fn history(m: &mut Mcp, report: &Value) {
+    for s in ["jenkins", "github", "sonar"] {
+        assert_eq!(report["history"][s]["occurrences"], 1, "{report}");
+    }
+    let id = report["history"]["jenkins"]["id"].as_str().unwrap();
+    let path = dirs::home_dir().unwrap().join(format!(
+        "Obsidian/SharedAgentMemory/Projects/Agent DevOps Kit/Diagnostics/default/{id}.md"
+    ));
+    let initial = fs::read_to_string(&path).unwrap();
+    for text in [
+        "ERROR",
+        "compile",
+        "ABC-1",
+        "fixture-",
+        "team/demo",
+        "release/v1",
+        "hidden",
+    ] {
+        assert!(!initial.contains(text));
+    }
+    let mut args = json!({"jenkins":{"job":"team/demo","build":4}});
+    let again = m.call("devops_diagnose", args.clone());
+    assert_eq!(again["history"]["jenkins"]["occurrences"], 1);
+    assert_eq!(initial, fs::read_to_string(&path).unwrap());
+    for (answer, expected) in [("no", "cancelled"), ("yes", "AMK updated")] {
+        let mut p = terminal(&["resolve", id]);
+        p.expect("Verified solution").unwrap();
+        p.send_line("Rebuild the generated sources").unwrap();
+        p.expect("Type yes").unwrap();
+        p.send_line(answer).unwrap();
+        p.expect(expected).unwrap();
+        p.expect(Eof).unwrap();
+        if answer == "no" {
+            assert_eq!(initial, fs::read_to_string(&path).unwrap());
+        }
+    }
+    let mut other = Mcp::start_as("copilot");
+    args["jenkins"]["build"] = json!(5);
+    args["history"] = json!(false);
+    assert!(
+        other
+            .call("devops_diagnose", args.clone())
+            .get("history")
+            .is_none()
+    );
+    args["history"] = json!(true);
+    let next = other.call("devops_diagnose", args.clone());
+    assert_eq!(
+        next["history"]["jenkins"]["solution"],
+        "Rebuild the generated sources"
+    );
+    assert_eq!(next["history"]["jenkins"]["occurrences"], 2);
+    other.close();
+    let mut deny = terminal(&["resolve", id]);
+    deny.expect("Verified solution").unwrap();
+    deny.send_line("fixture-jenkins").unwrap();
+    deny.expect("without sensitive data").unwrap();
+    deny.expect(Eof).unwrap();
+    let mut clear = terminal(&["resolve", id]);
+    clear.expect("Verified solution").unwrap();
+    clear.send_line("-").unwrap();
+    clear.expect("Type yes").unwrap();
+    clear.send_line("yes").unwrap();
+    clear.expect("AMK updated").unwrap();
+    clear.expect(Eof).unwrap();
+    let cleared = m.call("devops_diagnose", args.clone());
+    assert!(cleared["history"]["jenkins"].get("solution").is_none());
+    assert_eq!(cleared["history"]["jenkins"]["occurrences"], 2);
+    fs::write(&path, "keep this edit").unwrap();
+    let conflict = m.call("devops_diagnose", args);
+    assert_eq!(conflict["history"]["jenkins"]["unavailable"], true);
+    assert_eq!(conflict["evidence"]["jenkins"]["result"], "FAILURE");
+    assert_eq!(fs::read_to_string(path).unwrap(), "keep this edit");
 }

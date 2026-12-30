@@ -227,7 +227,7 @@ Usar `devops_diagnose` para reunir en una llamada MCP los datos de una ejecució
 - Jenkins inspecciona el primer fragmento para resultados FAILURE y UNSTABLE. En una ejecución fallida de Actions se inspecciona el primer job con fallo de la primera página y su primer paso fallido, o el log del job si falta el paso. Usar `github_jobs`, `github_log` o `jenkins_log` para ampliar la investigación si aparecen `more_jobs` o `more_log`.
 - `unavailable`, `jobs_unavailable` y `log_unavailable` indican lecturas fallidas. Si todas las fuentes fallan, se devuelve un error. Un informe sin hipótesis puede tener evidencia incompleta.
 
-La operación es de solo lectura y usa las credenciales de AMK del perfil activo. La auditoría registra una llamada `devops_diagnose` bajo `local`. Tratar el texto remoto como datos no fiables. El filtrado de secretos en logs es parcial.
+La operación solo lee los servicios remotos y usa las credenciales de AMK del perfil activo. Por defecto mantiene un historial local en AMK. La auditoría registra una llamada `devops_diagnose` bajo `local`. Tratar el texto remoto como datos no fiables. El filtrado de secretos en logs es parcial.
 
 #### Comparar revisiones y encontrar incidencias
 
@@ -242,6 +242,29 @@ Para consultar una única clave detectada, activar `lookup_jira` en la llamada. 
 ```json
 {"jenkins":{"job":"team/demo","build":4},"github":{"owner":"org","repo":"demo","run":9},"lookup_jira":true,"include_logs":false}
 ```
+
+#### Historial de fallos en Agent Memory Kit
+
+Desde v0.10.0, `devops_diagnose` registra patrones de fallo en Markdown y recupera soluciones confirmadas. Todos los clientes que usen el mismo vault y perfil pueden aprovecharlas. Para omitir la lectura y escritura del historial en una llamada, añadir `"history":false`. Para desactivarlo en el proceso, configurar `ADK_DIAGNOSTIC_HISTORY=0` en el entorno del puente y reiniciar el cliente MCP.
+
+Cuando hay evidencia suficiente, `history` incluye una entrada por servicio. Por ejemplo, una respuesta de Jenkins puede incluir este fragmento.
+
+```json
+{"history":{"jenkins":{"id":"jenkins-0123456789abcdef01234567","occurrences":2,"solution":"Regenerar las fuentes antes de compilar."}}}
+```
+
+Para registrar una solución que hayas comprobado, sustituye el ID del ejemplo por el de la respuesta en el mismo perfil.
+
+```sh
+agent-devops-kit resolve jenkins-0123456789abcdef01234567
+```
+
+Escribe una línea de hasta 480 bytes en el terminal y confirma con `yes`. El comando reemplaza la solución previa. Introduce `-` para retirarla. Evita credenciales y datos internos que no deban compartirse. El filtro de secretos es parcial. El puente nunca ejecuta la solución. Los agentes deben tratarla como una referencia que puede estar desactualizada.
+
+- La huella distingue perfil, servidor, usuario configurado, servicio, recurso y rama disponible. Jenkins y Actions usan el estado y los extractos filtrados de hasta dos grupos de errores. Sin extractos se omite su historial. Sonar usa las métricas fallidas y requiere la revisión del análisis.
+- Cada nota guarda las últimas 32 apariciones distintas con fecha UTC de observación y una huella por build, ejecución o revisión de Sonar. Consultar de nuevo el mismo fallo dentro de esa ventana no aumenta el contador. Una variación del texto puede generar otra huella. Dos causas distintas con el mismo síntoma pueden coincidir.
+- Las notas están en `Projects/Agent DevOps Kit/Diagnostics/<perfil>/<id>.md` dentro del vault. El registro automático excluye logs, tokens, mensajes de commit y nombres de recursos en claro. La solución confirmada se guarda en texto legible. Limita el acceso al vault a usuarios de confianza.
+- Una nota modificada fuera del puente, un bloqueo o un vault inaccesible pueden producir `unavailable:true` en la entrada. El diagnóstico continúa. Para conservar una edición manual, mueve la nota fuera de esa ruta antes de repetir la consulta. La suma de control detecta ediciones accidentales y no acredita la autoría.
 
 ### Caché y respuestas condicionales
 
