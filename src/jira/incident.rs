@@ -15,6 +15,7 @@ use std::time::Duration;
 #[serde(deny_unknown_fields)]
 pub struct Target {
     /// Destination Jira project key.
+    #[serde(default)]
     project: String,
     /// Exact issue type name configured in this project.
     issue_type: String,
@@ -42,6 +43,15 @@ pub struct Create {
 }
 
 impl Target {
+    pub(crate) fn bind(&mut self, project: &str) -> Result<()> {
+        if self.project.is_empty() {
+            self.project = project.to_owned();
+        }
+        if self.project != project {
+            return Err("Jira project mismatch");
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> Result<()> {
         policy::require("jira")?;
         self.check()

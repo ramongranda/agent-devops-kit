@@ -15,7 +15,7 @@ const INVALID: &str =
 const USAGE: &str = "profile list | profile current | profile use NAME";
 const IO: &str = "cannot read profile configuration";
 
-fn validate(name: &str) -> Result<()> {
+pub(crate) fn validate(name: &str) -> Result<()> {
     if name.len() > 32
         || !name.starts_with(|c: char| c.is_ascii_lowercase())
         || !name

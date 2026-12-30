@@ -12,13 +12,7 @@ pub struct Build {
     pub duration: u64,
 }
 
-fn build_url(
-    base: &str,
-    user: &str,
-    token: &str,
-    job: &str,
-    number: u64,
-) -> Result<Url, &'static str> {
+fn job_url(base: &str, user: &str, token: &str, job: &str) -> Result<Url, &'static str> {
     let mut url = Url::parse(base).map_err(|_| "invalid URL")?;
     let test_local = cfg!(test) && url.scheme() == "http" && url.host_str() == Some("127.0.0.1");
     if (url.scheme() != "https" && !test_local)
@@ -45,7 +39,6 @@ fn build_url(
             }
             path.push("job").push(part);
         }
-        path.push(&number.to_string());
     }
     Ok(url)
 }
@@ -97,6 +90,40 @@ pub async fn build_revision(
     serde_json::from_slice(&bytes).map_err(|_| "invalid Jenkins response")
 }
 
+fn build_url(
+    base: &str,
+    user: &str,
+    token: &str,
+    job: &str,
+    number: u64,
+) -> Result<Url, &'static str> {
+    let mut url = job_url(base, user, token, job)?;
+    url.path_segments_mut()
+        .map_err(|_| "invalid host")?
+        .push(&number.to_string());
+    Ok(url)
+}
+
+pub async fn latest_build(
+    base: &str,
+    user: &str,
+    token: &str,
+    job: &str,
+) -> Result<u64, &'static str> {
+    let mut url = job_url(base, user, token, job)?;
+    url.path_segments_mut()
+        .map_err(|_| "invalid host")?
+        .extend(["api", "json"]);
+    url.query_pairs_mut()
+        .append_pair("tree", "lastBuild[number]");
+    let data = bounded(fetch(url, user, token).await?, 16384).await?;
+    let v: serde_json::Value =
+        serde_json::from_slice(&data).map_err(|_| "invalid Jenkins response")?;
+    v["lastBuild"]["number"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or("no Jenkins build")
+}
 pub async fn build_status(
     base: &str,
     user: &str,

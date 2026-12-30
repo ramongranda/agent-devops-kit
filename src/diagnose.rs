@@ -8,6 +8,12 @@ use std::collections::BTreeMap;
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
+    /// Local project alias. Uses latest mapped CI runs by default.
+    project: Option<String>,
+    /// Jenkins build number override for project.
+    build: Option<u64>,
+    /// GitHub Actions run ID override for project.
+    run: Option<u64>,
     jenkins: Option<Build>,
     github: Option<Run>,
     sonar: Option<Project>,
@@ -192,8 +198,70 @@ fn correlate(evidence: &Value) -> Value {
 }
 
 impl Request {
-    pub async fn run(self) -> Result<String> {
-        if let Some(target) = &self.jira_draft {
+    async fn expand(
+        &mut self,
+        m: crate::project::Mapping,
+        missing: &mut Vec<&'static str>,
+    ) -> Result<()> {
+        if self.jenkins.is_some() || self.github.is_some() || self.sonar.is_some() {
+            return Err("use project or explicit diagnostic targets separately");
+        }
+        if self.build.is_some_and(|n| n == 0 || m.jenkins.is_none())
+            || self.run.is_some_and(|n| n == 0 || m.github.is_none())
+        {
+            return Err("expected positive identifier for a mapped CI source");
+        }
+        if let Some(issue) = &self.jira {
+            crate::jira::valid_key(issue)?;
+            if issue.split_once('-').map(|(key, _)| key) != m.jira.as_deref() {
+                return Err("Jira project mismatch");
+            }
+        }
+        if let Some(target) = &mut self.jira_draft {
+            target.bind(m.jira.as_deref().ok_or("no Jira project mapped")?)?;
+            target.validate()?;
+        }
+        let (jenkins, github) = tokio::join!(
+            async {
+                let job = m.jenkins?;
+                let build = match self.build {
+                    Some(n) => Ok(n),
+                    None => crate::project::latest_build(&job).await,
+                };
+                Some(build.map(|build| Build { job, build }))
+            },
+            async {
+                let (owner, repo) = m.github.as_deref()?.split_once('/')?;
+                let run = match self.run {
+                    Some(n) => Ok(n),
+                    None => actions::latest(owner, repo, m.branch.as_deref()).await,
+                };
+                Some(run.map(|run| Run {
+                    owner: owner.into(),
+                    repo: repo.into(),
+                    run,
+                }))
+            }
+        );
+        self.jenkins = jenkins.and_then(|r| r.inspect_err(|_| missing.push("jenkins")).ok());
+        self.github = github.and_then(|r| r.inspect_err(|_| missing.push("github")).ok());
+        self.sonar = m.sonar.map(|project| Project {
+            project,
+            branch: m.branch,
+        });
+        Ok(())
+    }
+
+    pub async fn run(mut self) -> Result<String> {
+        let mut missing = Vec::new();
+        let mut jira_scope = None;
+        if let Some(alias) = &self.project {
+            let mapping = crate::project::load(alias)?;
+            jira_scope = mapping.jira.clone();
+            self.expand(mapping, &mut missing).await?;
+        } else if self.build.is_some() || self.run.is_some() {
+            return Err("build and run overrides require project");
+        } else if let Some(target) = &self.jira_draft {
             target.validate()?;
         }
         let history = self.history.unwrap_or(true) && crate::history::enabled();
@@ -201,6 +269,9 @@ impl Request {
         let discover = self.lookup_jira && self.jira.is_none();
         let logs = self.include_logs.unwrap_or(true);
         if self.jenkins.is_none() && self.github.is_none() && self.sonar.is_none() {
+            if !missing.is_empty() {
+                return Err("diagnostic sources unavailable, run doctor");
+            }
             return Err("provide a Jenkins build, GitHub run or Sonar project");
         }
         if self
@@ -236,7 +307,6 @@ impl Request {
             async { Some(parse(Read::Jira { issue: self.jira? }.diagnostic().await)) }
         );
         let mut evidence = json!({});
-        let mut missing = Vec::new();
         for (name, result) in [
             ("jenkins", jenkins),
             ("github", github),
@@ -256,6 +326,10 @@ impl Request {
         if discover
             && revision["sha"] != "mismatch"
             && let Some(issue) = crate::revision::unique_issue(&evidence)
+            && (self.project.is_none()
+                || jira_scope
+                    .as_deref()
+                    .is_some_and(|key| issue.split_once('-').is_some_and(|(p, _)| p == key)))
         {
             match parse(Read::Jira { issue }.diagnostic().await) {
                 Ok(ticket) => {
@@ -265,6 +339,9 @@ impl Request {
             }
         }
         let mut report = correlate(&evidence);
+        if let Some(alias) = self.project {
+            report["project"] = json!(alias);
+        }
         report["revision"] = revision;
         if history {
             crate::history::record(&mut report, &resources, &evidence).await;

@@ -5,6 +5,7 @@ fn stdio() {
     let mut m = common::Mcp::start();
     let tools = m.send("tools/list", json!({}));
     for (name, fields) in [
+        ("devops_project", &["project", "view", "start"][..]),
         (
             "jira_metadata",
             &["project", "issue_type", "field", "start"][..],
@@ -18,6 +19,9 @@ fn stdio() {
                 "jira",
                 "include_logs",
                 "lookup_jira",
+                "project",
+                "build",
+                "run",
                 "jira_draft",
                 "history",
             ][..],
@@ -97,6 +101,7 @@ fn stdio() {
             "confluence_preview",
             "confluence_search",
             "devops_diagnose",
+            "devops_project",
             "devops_read",
             "github_jobs",
             "github_log",

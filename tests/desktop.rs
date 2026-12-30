@@ -280,6 +280,7 @@ fn exercise(m: &mut Mcp, state: &api::Shared) {
     assert_eq!(more["groups"][0]["text"], "warning: retry");
     budget::check(m, state);
     diagnose(m, state);
+    project_diagnosis(m);
     cache_reads(m, state);
     policies(m, state);
     wiki(m, state);
@@ -552,6 +553,14 @@ fn profiles(original: &mut Mcp, state: &api::Shared, server: &str) {
             .contains("jira=approval confluence=approval")
     );
     let mut other = Mcp::start();
+    assert_eq!(
+        other.call("devops_project", json!({}))["projects"],
+        json!([])
+    );
+    assert_eq!(
+        original.call("devops_project", json!({}))["projects"],
+        json!(["demo"])
+    );
     let draft = other.call(
         "jira_preview",
         json!({"issue":"ABC-1","change":{"action":"comment","body":"dev draft"}}),
@@ -996,6 +1005,9 @@ fn create_incident(m: &mut Mcp, state: &api::Shared) {
     assert_eq!(draft["preview"]["labels"].as_array().unwrap().len(), 1);
     assert!(!draft.to_string().contains("Rebuild generated files"));
     approve(draft, "no", "cancelled", || {});
+    let mapped=m.call("devops_diagnose",json!({"project":"demo","include_logs":false,"history":false,"jira_draft":{"issue_type":"Bug","fields":{"customfield_123":{"id":"22"}}}}));
+    assert_eq!(mapped["jira_draft"]["preview"]["project"]["key"], "ABC");
+    approve(&mapped["jira_draft"], "no", "cancelled", || {});
     let mut preview = || m.call("devops_diagnose", args.clone())["jira_draft"].clone();
     let d = preview();
     let fields = &d["preview"];
@@ -1054,4 +1066,94 @@ fn create_incident(m: &mut Mcp, state: &api::Shared) {
     let s = state.lock().unwrap();
     assert_eq!(s.create_count, 1);
     assert_eq!(s.incident.as_ref().unwrap(), &first["preview"]);
+}
+
+fn project_diagnosis(m: &mut Mcp) {
+    let out = Command::new(BIN)
+        .args([
+            "project",
+            "set",
+            "demo",
+            "--jenkins",
+            "team/demo",
+            "--github",
+            "org/demo",
+            "--branch",
+            "release/v1",
+            "--jira",
+            "ABC",
+            "--confluence",
+            "DOC",
+            "--sonar",
+            "test",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let cfg = m.call("devops_project", json!({"project":"demo"}));
+    assert_eq!(cfg["jira"], "ABC");
+    assert_eq!(cfg["branch"], "release/v1");
+    assert_eq!(
+        m.call("devops_project", json!({"project":"demo","view":"issues"}))["issues"][0]["key"],
+        "ABC-1"
+    );
+    assert_eq!(
+        m.call("devops_project", json!({"project":"demo","view":"pages"}))["results"][0]["id"],
+        "7"
+    );
+    let report = m.call("devops_diagnose", json!({"project":"demo"}));
+    assert_eq!(report["evidence"]["jenkins"]["build"], 4);
+    assert_eq!(report["evidence"]["github"]["run"], 9);
+    assert_eq!(report["evidence"]["sonar"]["status"], "ERROR");
+    assert_eq!(report["revision"]["sha"], "match");
+    let pinned = m.call(
+        "devops_diagnose",
+        json!({"project":"demo","build":3,"run":10,"lookup_jira":true}),
+    );
+    assert_eq!(pinned["unavailable"], json!(["github"]));
+    assert_eq!(pinned["evidence"]["jenkins"]["build"], 3);
+    assert!(
+        Command::new(BIN)
+            .args([
+                "project",
+                "set",
+                "partial",
+                "--jenkins",
+                "team/demo",
+                "--github",
+                "org/forbidden"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let partial = m.call(
+        "devops_diagnose",
+        json!({"project":"partial","history":false,"include_logs":false}),
+    );
+    assert_eq!(partial["unavailable"], json!(["github"]));
+    assert_eq!(partial["evidence"]["jenkins"]["build"], 4);
+    assert!(
+        Command::new(BIN)
+            .args(["project", "remove", "partial"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    for args in [
+        json!({"project":"demo","jira":"XYZ-1"}),
+        json!({"project":"demo","jira_draft":{"project":"XYZ","issue_type":"Bug"}}),
+        json!({"project":"demo","build":0}),
+        json!({"run":9}),
+        json!({"project":"demo","jenkins":{"job":"other","build":4}}),
+        json!({"project":"missing"}),
+    ] {
+        assert_eq!(
+            m.send(
+                "tools/call",
+                json!({"name":"devops_diagnose","arguments":args})
+            )["isError"],
+            true
+        );
+    }
 }

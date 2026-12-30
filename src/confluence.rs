@@ -25,6 +25,13 @@ fn short(text: &str) -> String {
 }
 
 impl Search {
+    pub(crate) fn space(key: &str, start: u32) -> Self {
+        Self {
+            cql: format!("type=page AND space=\"{key}\" ORDER BY lastmodified DESC"),
+            start,
+            limit: Some(5),
+        }
+    }
     pub async fn run(self) -> Result<String> {
         let limit = self.limit.unwrap_or(10);
         if self.cql.trim().is_empty() || self.cql.len() > 2048 || !(1..=25).contains(&limit) {

@@ -103,6 +103,23 @@ fn failed(v: &Value) -> bool {
         )
     )
 }
+pub(crate) async fn latest(owner: &str, repo: &str, branch: Option<&str>) -> Result<u64> {
+    let (c, token) = connect()?;
+    let mut params = vec![("per_page", "1")];
+    if let Some(b) = branch {
+        params.push(("branch", b));
+    }
+    let path = format!("repos/{}/{}/actions/runs", segment(owner)?, segment(repo)?);
+    let response = c.get("github", &token, &path, &params).await?;
+    let first = &response["workflow_runs"][0];
+    if branch.is_some_and(|b| first["head_branch"] != b) {
+        return Err("unexpected workflow branch");
+    }
+    first["id"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or("no matching workflow run")
+}
 impl Runs {
     pub async fn run(self) -> Result<String> {
         let mut filters = Vec::new();

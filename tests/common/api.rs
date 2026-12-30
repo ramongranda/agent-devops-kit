@@ -151,6 +151,10 @@ pub fn handle(mut r: Request, state: &Shared) {
                 ))
                 .unwrap();
         }
+        ("GET", "/jenkins/job/team/job/demo/api/json") => {
+            assert!(url.contains("lastBuild"));
+            json!({"lastBuild":{"number":4}})
+        }
         ("GET", "/jenkins/api/json") if url.ends_with("?tree=mode") => json!({"mode":"NORMAL"}),
         ("GET", "/jira/rest/api/2/mypermissions") => json!({"permissions":{
             "BROWSE_PROJECTS":{"havePermission":true},
@@ -161,6 +165,13 @@ pub fn handle(mut r: Request, state: &Shared) {
         ("GET", "/sonar/api/issues/search") if url.ends_with("?ps=1") => json!({"issues":[]}),
         ("GET", "/github/user/repos") if url.ends_with("?per_page=1") => {
             json!([{"name":"private-repository"}])
+        }
+        ("GET", "/github/repos/org/demo/actions/runs")
+            if url.contains("per_page=1")
+                && !url.contains("per_page=10")
+                && url.contains("branch=release%2Fv1") =>
+        {
+            json!({"workflow_runs":[{"id":9,"head_branch":"release/v1"}]})
         }
         ("GET", "/github/repos/org/demo/actions/runs") if url.ends_with("?per_page=1") => {
             json!({"workflow_runs":[]})
@@ -358,6 +369,10 @@ pub fn handle(mut r: Request, state: &Shared) {
                 s.ticket["fields"]["status"] = json!({"id":"6","name":"Done"});
             }
             return r.respond(Response::empty(204)).unwrap();
+        }
+        ("GET", "/confluence/rest/api/content/search") if url.contains("limit=5") => {
+            assert!(url.contains("DOC"));
+            json!({"results":[s.pages["7"]]})
         }
         ("GET", "/confluence/rest/api/content/search") => {
             assert!(url.contains("limit=1") && url.contains("space%3D%22DOC%22"));

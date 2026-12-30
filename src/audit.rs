@@ -21,6 +21,7 @@ const IO: &str = "audit unavailable";
 const USAGE: &str = "audit [--json] [--summary] [--limit 1..500] [--service NAME] [--agent NAME]";
 const TOOLS: &[&str] = &[
     "devops_diagnose",
+    "devops_project",
     "devops_read",
     "preview_log",
     "jenkins_log",
@@ -112,6 +113,17 @@ impl Call {
                 .is_some_and(|v| v.is_object())
         {
             "jira"
+        } else if operation == "devops_project" {
+            match request
+                .arguments
+                .as_ref()
+                .and_then(|a| a.get("view"))
+                .and_then(|v| v.as_str())
+            {
+                Some("issues") => "jira",
+                Some("pages") => "confluence",
+                _ => "local",
+            }
         } else if operation == "devops_read" {
             request
                 .arguments

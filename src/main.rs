@@ -14,6 +14,7 @@ mod log;
 mod markdown;
 mod policy;
 mod profile;
+mod project;
 mod publish;
 mod read;
 mod revision;
@@ -73,6 +74,15 @@ struct Kit {
 }
 #[tool_router]
 impl Kit {
+    #[tool(
+        description = "List local project aliases, show one mapping, or read its open Jira issues or Confluence pages. Use project with devops_diagnose."
+    )]
+    async fn devops_project(
+        &self,
+        Parameters(input): Parameters<project::Query>,
+    ) -> Result<String, String> {
+        input.run().await.map_err(String::from)
+    }
     #[tool(
         description = "Discover visible Jira projects, then issue types by project, creation fields by issue_type name and allowed values by field ID. Follow next_start."
     )]
@@ -262,7 +272,7 @@ impl rmcp::ServerHandler for Kit {
         }
     }
 }
-const USAGE: &str = "usage: agent-devops-kit [--profile NAME] [profile | audit | policy | update | doctor | install | unregister | setup | renew SERVICE | resolve ID | approve ID | confluence-draft FILE ACTION ...]";
+const USAGE: &str = "usage: agent-devops-kit [--profile NAME] [profile | project | audit | policy | update | doctor | install | unregister | setup | renew SERVICE | resolve ID | approve ID | confluence-draft FILE ACTION ...]";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -278,6 +288,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => (),
     }
     match profile::select(&args)? {
+        [cmd, rest @ ..] if cmd == "project" => return Ok(project::manage(rest)?),
         [] => (),
         [cmd, rest @ ..] if cmd == "audit" => return Ok(audit::run(rest)?),
         [cmd, rest @ ..] if cmd == "policy" => {

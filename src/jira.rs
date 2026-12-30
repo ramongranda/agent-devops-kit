@@ -81,12 +81,11 @@ impl Jira {
     }
 }
 
-fn valid_key(key: &str) -> Result<()> {
-    if key.len() > 64
-        || !regex::Regex::new(r"^[A-Z][A-Z0-9_]*-[1-9][0-9]*$")
-            .unwrap()
-            .is_match(key)
-    {
+pub(crate) fn valid_key(key: &str) -> Result<()> {
+    static KEY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^[A-Z][A-Z0-9_]*-[1-9][0-9]*$").expect("valid Jira key pattern")
+    });
+    if key.len() > 64 || !KEY.is_match(key) {
         return Err("expected issue key like APP-42");
     }
     Ok(())
@@ -99,6 +98,13 @@ pub struct Search {
     limit: Option<u8>,
 }
 impl Search {
+    pub(crate) fn open_project(project: &str, start: u32) -> Self {
+        Self {
+            jql: format!("project = \"{project}\" AND resolution IS EMPTY ORDER BY updated DESC"),
+            start: Some(start),
+            limit: Some(5),
+        }
+    }
     pub async fn run(self) -> Result<String> {
         let start = self.start.unwrap_or(0);
         let limit = self.limit.unwrap_or(10);

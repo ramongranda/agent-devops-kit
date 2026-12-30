@@ -112,6 +112,32 @@ El nombre debe empezar por una letra minúscula y admite hasta 32 caracteres ASC
 
 Los diagnósticos y las propuestas de Jira y Confluence indican el perfil. Para aprobar una propuesta de desarrollo, usar `agent-devops-kit --profile desarrollo approve ID`. Una aprobación desde otro perfil falla y deja disponible la propuesta original. Los archivos de configuración y borradores de perfiles adicionales se guardan en `agent-devops-kit/profiles/<perfil>/` dentro del directorio de configuración. Las copias Markdown y su historial utilizan `<perfil>-<sitio>` como carpeta del sitio. El vault sigue siendo compartido. Los perfiles separan los datos de trabajo del puente y los usuarios con acceso al mismo vault pueden leer todas sus páginas.
 
+## Proyectos reutilizables
+
+Desde v0.13.0 cada perfil tiene su propio catálogo local `projects.json`. Un alias como `demo` puede apuntar a recursos distintos en desarrollo y producción. Los hosts, las credenciales de AMK y los permisos siguen dependiendo del perfil. Usa los mismos criterios de nombre que para los perfiles.
+
+```sh
+agent-devops-kit project set demo --jenkins team/demo --github org/demo --branch main --jira ABC --confluence DOC --sonar org:demo
+agent-devops-kit project list
+agent-devops-kit project show demo
+agent-devops-kit --profile desarrollo project set demo --jira ABC --confluence DOC
+```
+
+Solo la CLI modifica el catálogo. Cada `set` sustituye la asociación completa y requiere al menos un servicio. `agent-devops-kit project remove demo` elimina solo el alias local. Los agentes ven los cambios en la siguiente llamada.
+
+| Herramienta MCP | Argumentos | Resultado |
+| --- | --- | --- |
+| `devops_project` | `{}` | Hasta 25 nombres del perfil activo |
+| `devops_project` | `{"project":"demo"}` | Recursos asociados |
+| `devops_project` | `{"project":"demo","view":"issues"}` | Hasta cinco incidencias sin resolver, por actualización reciente |
+| `devops_project` | `{"project":"demo","view":"pages"}` | Hasta cinco referencias a páginas recientes del espacio |
+| `devops_diagnose` | `{"project":"demo"}` | Último build de Jenkins, última ejecución de Actions y estado de SonarQube según los servicios asociados |
+| `devops_diagnose` | `{"project":"demo","build":4,"run":9}` | Fija el número de build y el ID de ejecución de Actions de forma independiente |
+
+Para paginar, pasa `next_start` como `start` en la misma consulta. Abre las páginas por ID para guardar su Markdown en AMK. La rama filtra la selección automática de Actions y la consulta de SonarQube. Jenkins usa la ruta exacta del job. Un ID de Actions explícito selecciona directamente esa ejecución en el repositorio.
+
+El diagnóstico por alias requiere al menos una fuente de CI o SonarQube. Combina el alias con `lookup_jira: true` para buscar una clave inequívoca del proyecto Jira asociado. Con `jira_draft` se puede omitir la clave de proyecto del borrador. Una clave distinta se rechaza y la creación sigue requiriendo aprobación local. Para indicar recursos individuales, omite el alias.
+
 ## Permisos de escritura por perfil
 
 **Cambio en 0.3.0.** Todos los perfiles sin política explícita, incluido `default` después de actualizar, empiezan en solo lectura. Para recuperar las propuestas con revisión humana en el perfil original, ejecutar `agent-devops-kit --profile default policy set approval` con el binario actualizado.
