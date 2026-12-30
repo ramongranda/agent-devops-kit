@@ -13,6 +13,7 @@ pub struct State {
     pub incident: Option<Value>,
     pub create_count: usize,
     pub incident_conflict: bool,
+    pub changed_choices: bool,
     pub page_bodies: usize,
     pub page_checks: usize,
     pub page_denied: bool,
@@ -35,6 +36,7 @@ pub fn new() -> Shared {
         incident: None,
         create_count: 0,
         incident_conflict: false,
+        changed_choices: false,
         page_bodies: 0,
         page_checks: 0,
         page_denied: false,
@@ -78,6 +80,38 @@ pub fn handle(mut r: Request, state: &Shared) {
     let body = || serde_json::from_slice::<Value>(&raw).unwrap();
     let mut status = 200;
     let v = match (method.as_str(), path) {
+        ("GET", "/jira/rest/api/2/project") => {
+            json!([{"id":"100","key":"ABC","name":"Demo","self":"private-host"}])
+        }
+        ("GET", "/jira/rest/api/2/issue/createmeta/ABC/issuetypes") => {
+            if url.contains("startAt=0") {
+                json!({"startAt":0,"total":2,"values":[{"id":"1","name":"Task"}]})
+            } else {
+                assert!(url.contains("startAt=1"));
+                json!({"startAt":1,"total":2,"values":[{"id":"2","name":"Bug","subtask":false}]})
+            }
+        }
+        ("GET", "/jira/rest/api/2/issue/createmeta/ABC/issuetypes/2") => {
+            let choices:Vec<_>=(1..=22).map(|id|json!({"id":id.to_string(),"value":format!("Region {id}"),"self":"private-host"})).collect();
+            json!({"startAt":0,"total":4,"values":[
+                {"fieldId":"summary","required":true,"operations":["set"]},
+                {"fieldId":"description","required":false},
+                {"fieldId":"labels","required":false},
+                {"fieldId":"customfield_123","name":"Region","required":true,"schema":{"type":"option"},"allowedValues":if s.changed_choices {vec![json!({"id":"22","value":"Renamed region"})]} else {choices}}
+            ]})
+        }
+        (
+            "GET",
+            "/jira/rest/api/2/issue/createmeta/OLD/issuetypes"
+            | "/jira/rest/api/2/issue/createmeta/OLD/issuetypes/2",
+        ) => return r.respond(Response::empty(404)).unwrap(),
+        ("GET", "/jira/rest/api/2/issue/createmeta/NO/issuetypes") => {
+            return r.respond(Response::empty(403)).unwrap();
+        }
+        ("GET", "/jira/rest/api/2/issue/createmeta") => {
+            assert!(url.contains("projectKeys=OLD"));
+            json!({"projects":[{"key":"OLD","issuetypes":[{"id":"2","name":"Bug","fields":{"customfield_42":{"required":true,"name":"Site","schema":{"type":"string"}}}}]}]})
+        }
         ("GET", "/github/repos/org/demo/actions/jobs/99/logs") => {
             s.downloads += 1;
             if s.refuse_log {

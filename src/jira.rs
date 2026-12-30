@@ -1,3 +1,5 @@
+mod metadata;
+pub use metadata::Query as Metadata;
 mod incident;
 use crate::config::{Connection, Result, ask};
 use crate::drafts::{self, TTL, fresh, now};

@@ -1,4 +1,5 @@
 //! A diagnosis may prepare an issue. Only the local approval command sends it.
+use super::metadata::{Fields, equivalent};
 use super::{Jira, UNKNOWN, valid_key};
 use crate::{
     config::{Connection, Result, ask},
@@ -17,6 +18,9 @@ pub struct Target {
     project: String,
     /// Exact issue type name configured in this project.
     issue_type: String,
+    /// Additional create fields by ID. Use jira_metadata for choices.
+    #[serde(default)]
+    fields: Fields,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -26,6 +30,10 @@ pub struct Create {
     host: String,
     user: String,
     target: Target,
+    #[serde(default)]
+    type_id: String,
+    #[serde(default)]
+    review: Fields,
     summary: String,
     description: String,
     labels: Vec<String>,
@@ -41,6 +49,11 @@ impl Target {
     fn check(&self) -> Result<()> {
         valid_key(&format!("{}-1", self.project))?;
         if self.issue_type.trim().is_empty()
+            || self.fields.len() > 32
+            || serde_json::to_vec(&self.fields)
+                .map_err(|_| "invalid Jira fields")?
+                .len()
+                > 16384
             || self.issue_type.len() > 100
             || self.issue_type.chars().any(char::is_control)
         {
@@ -54,7 +67,9 @@ impl Target {
         let (summary, description, labels) = content(report, resources)?;
         let j = Jira::connect()?;
         let user = j.identity().await?;
-        let draft = Create {
+        let mut draft = Create {
+            type_id: String::new(),
+            review: Fields::new(),
             created: drafts::now()?,
             host: j.c.base.clone(),
             user,
@@ -69,6 +84,24 @@ impl Target {
         if !duplicates.is_empty() {
             return Ok(json!({"duplicates":duplicates}));
         }
+        let meta = j
+            .metadata(&draft.target.project, &draft.target.issue_type)
+            .await?;
+        let problems = meta.problems(&draft.target.fields);
+        if !problems.is_empty() {
+            return Ok(
+                json!({"field_problems":problems.iter().take(20).collect::<Vec<_>>(),"total":problems.len()}),
+            );
+        }
+        draft.review = meta.review(&draft.target.fields);
+        if serde_json::to_string(&draft.review)
+            .map_err(|_| "invalid Jira options")?
+            .len()
+            > 32768
+        {
+            return Err("too many Jira selections");
+        }
+        draft.type_id = meta.id;
         let id = drafts::save("jira", &draft)?;
         Ok(
             json!({"profile":crate::profile::current(),"approval_id":id,"expires_seconds":drafts::TTL,"preview":draft.fields()}),
@@ -204,7 +237,13 @@ impl Jira {
 }
 impl Create {
     fn fields(&self) -> Value {
-        json!({"project":{"key":self.target.project},"issuetype":{"name":self.target.issue_type},"summary":self.summary,"description":self.description,"labels":self.labels})
+        let mut fields = json!({"project":{"key":self.target.project},"issuetype":{"name":self.target.issue_type},"summary":self.summary,"description":self.description,"labels":self.labels});
+        for (k, v) in &self.target.fields {
+            if fields.get(k).is_none() {
+                fields[k] = v.clone();
+            }
+        }
+        fields
     }
     fn validate(&self, j: &Jira) -> Result<()> {
         drafts::fresh(self.created)?;
@@ -268,6 +307,15 @@ impl Create {
         if !self.duplicates(j).await?.is_empty() {
             return Err("duplicate Jira issue found, creation cancelled");
         }
+        let meta = j
+            .metadata(&self.target.project, &self.target.issue_type)
+            .await?;
+        if self.type_id != meta.id
+            || self.review != meta.review(&self.target.fields)
+            || !meta.problems(&self.target.fields).is_empty()
+        {
+            return Err("Jira create metadata changed, prepare a new draft");
+        }
         Ok(())
     }
     pub async fn approve(self) -> Result<()> {
@@ -284,6 +332,12 @@ impl Create {
             self.user.escape_debug(),
             json!({"project":self.target.project,"issue_type":self.target.issue_type,"summary":self.summary,"labels":self.labels}).to_string().escape_debug()
         );
+        for (k, v) in &self.target.fields {
+            eprintln!("{} = {}", k.escape_debug(), v.to_string().escape_debug());
+            if let Some(info) = self.review.get(k) {
+                eprintln!("  {}", info.to_string().escape_debug());
+            }
+        }
         let confirm = format!("CREATE {}", self.target.project);
         if ask(&format!("Type {confirm} to approve:"))? != confirm {
             return Err("cancelled");
@@ -318,11 +372,15 @@ impl Create {
         if !key.starts_with(&format!("{}-", self.target.project)) || !created["id"].is_string() {
             return Err(UNKNOWN);
         }
+        let requested = fields
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(",");
         let v = current
-            .get(
-                &format!("issue/{key}"),
-                &[("fields", "summary,description,labels,project,issuetype")],
-            )
+            .get(&format!("issue/{key}"), &[("fields", &requested)])
             .await
             .map_err(|_| UNKNOWN)?;
         let f = &v["fields"];
@@ -332,6 +390,11 @@ impl Create {
             || f["description"] != self.description
             || f["project"]["key"] != self.target.project
             || f["issuetype"]["name"] != self.target.issue_type
+            || self
+                .target
+                .fields
+                .iter()
+                .any(|(k, v)| !equivalent(v, &f[k]))
             || !f["labels"].as_array().is_some_and(|ls| {
                 self.labels
                     .iter()
@@ -354,6 +417,7 @@ mod tests {
             let target = Target {
                 project: project.into(),
                 issue_type: "Bug".into(),
+                fields: Fields::new(),
             };
             assert!(target.check().is_err());
         }

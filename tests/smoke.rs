@@ -6,6 +6,10 @@ fn stdio() {
     let tools = m.send("tools/list", json!({}));
     for (name, fields) in [
         (
+            "jira_metadata",
+            &["project", "issue_type", "field", "start"][..],
+        ),
+        (
             "devops_diagnose",
             &[
                 "jenkins",
@@ -98,6 +102,7 @@ fn stdio() {
             "github_log",
             "github_runs",
             "jenkins_log",
+            "jira_metadata",
             "jira_preview",
             "jira_search",
             "jira_transitions",

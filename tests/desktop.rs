@@ -939,7 +939,42 @@ fn history(m: &mut Mcp, report: &Value) {
 }
 
 fn create_incident(m: &mut Mcp, state: &api::Shared) {
-    let target = json!({"project":"ABC","issue_type":"Bug"});
+    let projects = m.call("jira_metadata", json!({}));
+    assert_eq!(projects["projects"][0]["key"], "ABC");
+    assert!(!projects.to_string().contains("private-host"));
+    let types = m.call("jira_metadata", json!({"project":"ABC"}));
+    assert_eq!(types["issue_types"][1]["name"], "Bug");
+    let legacy = m.call("jira_metadata", json!({"project":"OLD","issue_type":"Bug"}));
+    assert_eq!(legacy["fields"][0]["field"], "customfield_42");
+    let denied = m.send(
+        "tools/call",
+        json!({"name":"jira_metadata","arguments":{"project":"NO"}}),
+    );
+    assert_eq!(denied["isError"], true);
+    let options = m.call(
+        "jira_metadata",
+        json!({"project":"ABC","issue_type":"Bug","field":"customfield_123"}),
+    );
+    assert_eq!(options["next_start"], 20);
+    assert!(!options.to_string().contains("private-host"));
+    let last = m.call(
+        "jira_metadata",
+        json!({"project":"ABC","issue_type":"Bug","field":"customfield_123","start":20}),
+    );
+    assert_eq!(last["allowed"][1]["id"], "22");
+    let mut target = json!({"project":"ABC","issue_type":"Bug"});
+    for value in [None, Some(json!({"id":"99"}))] {
+        if let Some(value) = value {
+            target["fields"] = json!({"customfield_123":value});
+        }
+        let result=m.call("devops_diagnose",json!({"github":{"owner":"org","repo":"demo","run":9},"include_logs":false,"jira_draft":target}));
+        assert_eq!(
+            result["jira_draft"]["field_problems"][0]["field"],
+            "customfield_123"
+        );
+        assert!(result["jira_draft"].get("approval_id").is_none());
+    }
+    target["fields"] = json!({"customfield_123":{"id":"22"}});
     let args = json!({"github":{"owner":"org","repo":"demo","run":9},"sonar":{"project":"test","branch":"release/v1"},"jira_draft":target});
     let good=m.send("tools/call",json!({"name":"devops_diagnose","arguments":{"jenkins":{"job":"team/demo","build":3},"jira_draft":target}}));
     assert_eq!(good["isError"], true);
@@ -966,6 +1001,7 @@ fn create_incident(m: &mut Mcp, state: &api::Shared) {
     let fields = &d["preview"];
     assert_eq!(fields["project"]["key"], "ABC");
     assert_eq!(fields["issuetype"]["name"], "Bug");
+    assert_eq!(fields["customfield_123"]["id"], "22");
     assert_eq!(fields["labels"].as_array().unwrap().len(), 4);
     let text = fields["description"].as_str().unwrap();
     for word in [
@@ -997,6 +1033,11 @@ fn create_incident(m: &mut Mcp, state: &api::Shared) {
         set("read-only")
     });
     set("approval");
+    let stale = preview();
+    approve(&stale, "CREATE ABC", "Jira create metadata changed", || {
+        state.lock().unwrap().changed_choices = true
+    });
+    state.lock().unwrap().changed_choices = false;
     let race = preview();
     approve(&race, "CREATE ABC", "duplicate Jira issue found", || {
         state.lock().unwrap().incident_conflict = true;

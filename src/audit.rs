@@ -24,6 +24,7 @@ const TOOLS: &[&str] = &[
     "devops_read",
     "preview_log",
     "jenkins_log",
+    "jira_metadata",
     "jira_search",
     "jira_preview",
     "jira_transitions",

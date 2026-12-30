@@ -370,6 +370,41 @@ La herramienta `jira_search` acepta JQL y devuelve clave, resumen, estado y resp
 
 Para consultar las transiciones disponibles, llamar a `jira_transitions` con `{"issue":"ABC-1"}`. Usar el ID de la transición, que puede diferir del ID del estado de destino.
 
+### Descubrir proyectos y campos de creación
+
+Desde v0.12.0, la herramienta MCP de lectura `jira_metadata` consulta los metadatos visibles para la cuenta de AMK. Cada línea del ejemplo es una llamada independiente. Se puede empezar directamente por el proyecto conocido.
+
+```jsonl
+{}
+{"project":"ABC"}
+{"project":"ABC","issue_type":"Bug"}
+{"project":"ABC","issue_type":"Bug","field":"customfield_123"}
+```
+
+Las respuestas enumeran proyectos, tipos, campos de creación y opciones del campo, respectivamente. Pasar `next_start` en `start` para avanzar en páginas de 20. Los campos obligatorios aparecen primero y se muestran hasta tres opciones por campo. Consultar el campo por ID para ver más. La visibilidad del proyecto no garantiza permiso de creación. Los nombres de tipos deben coincidir exactamente con los de Jira.
+
+- `required` indica obligatoriedad. Cuando `default` es verdadero se puede dejar que Jira aplique el valor predeterminado.
+- `managed` identifica los campos que prepara el puente. `writable` indica si se admite proporcionar un valor adicional mediante `jira_draft.fields`.
+- Se admiten campos `customfield_N`, prioridad, componentes, versiones afectadas y de corrección, entorno y fecha de vencimiento si aparecen en la pantalla de alta. Usar valores JSON de tipo texto, número, booleano, fecha ISO o fecha y hora con zona según el esquema. Las opciones, prioridades, componentes y versiones se indican con `{"id":"22"}`. Para una lista, usar un array de hasta 50 elementos. Se aceptan hasta 32 campos adicionales con un máximo conjunto de 16 KiB.
+- No se admiten subtareas, selectores en cascada ni campos de usuario. Los campos con autocompletado pueden carecer de opciones enumeradas. El puente no sigue URLs recibidas de los campos.
+
+Ejemplo de llamada a `devops_diagnose` después de identificar una región obligatoria en el proyecto.
+
+```json
+{
+  "github": {"owner":"org","repo":"demo","run":9},
+  "jira_draft": {
+    "project":"ABC",
+    "issue_type":"Bug",
+    "fields":{"customfield_123":{"id":"22"}}
+  }
+}
+```
+
+Si `jira_draft.field_problems` contiene errores, corregir los campos y repetir el diagnóstico. No se guarda un borrador hasta que pasen las comprobaciones. La aprobación vuelve a consultar los metadatos y comprueba los nombres y opciones seleccionados. Regenerar los borradores de creación pendientes de versiones anteriores. Tras el alta se releen los campos enviados.
+
+La consulta utiliza [la API de creación de Data Center](https://developer.atlassian.com/server/jira/platform/rest/v11000/api-group-issue/) y prueba [el formato anterior de Jira Server](https://developer.atlassian.com/server/jira/platform/jira-rest-api-examples/) si la ruta devuelve 404. Un 401 o 403 se comunica directamente. Se aplican límites de 512 KiB por respuesta HTTP y 20 páginas o 2 MiB acumulados por listado de metadatos. En instalaciones grandes se puede evitar el listado general indicando el proyecto.
+
 ### Crear una incidencia a partir de un fallo
 
 Desde v0.11.0, `devops_diagnose` acepta `jira_draft` para preparar un borrador local. Elige el perfil y activa `agent-devops-kit policy set approval jira` en la terminal. Indica la clave del proyecto y el nombre exacto de un tipo de incidencia de tu Jira Server o Data Center.
@@ -388,7 +423,7 @@ Desde v0.11.0, `devops_diagnose` acepta `jira_draft` para preparar un borrador l
 3. Ejecuta `agent-devops-kit approve ID` en el mismo perfil. Revisa destino, cuenta y contenido antes de escribir `CREATE ABC`, sustituyendo ABC por tu proyecto. Los extractos y las soluciones pueden contener información interna y marcado de Jira. El filtrado de secretos es parcial.
 4. El puente vuelve a comprobar política, destino, cuenta, caducidad y duplicados. Envía una sola solicitud de creación y relee la incidencia para verificar los campos. Si el resultado es incierto, consulta Jira antes de reintentar.
 
-El proyecto debe permitir [crear incidencias mediante REST](https://developer.atlassian.com/server/jira/platform/jira-rest-api-examples/) con los campos de proyecto, tipo, resumen, descripción y etiquetas. Los campos obligatorios adicionales pueden impedir el alta. El detector depende de las etiquetas `adk-*`, la visibilidad de la cuenta y la actualización del índice de Jira. Las incidencias manuales sin esas etiquetas o las creadas simultáneamente desde otros equipos pueden pasar inadvertidas. La auditoría clasifica las llamadas con `jira_draft` bajo `jira`.
+El proyecto debe permitir [crear incidencias mediante REST](https://developer.atlassian.com/server/jira/platform/jira-rest-api-examples/) con los campos de proyecto, tipo, resumen, descripción y etiquetas. Los validadores del flujo de trabajo pueden imponer restricciones adicionales. El detector depende de las etiquetas `adk-*`, la visibilidad de la cuenta y la actualización del índice de Jira. Las incidencias manuales sin esas etiquetas o las creadas simultáneamente desde otros equipos pueden pasar inadvertidas. La auditoría clasifica las llamadas con `jira_draft` bajo `jira`.
 
 ### Cambios con revisión local
 
