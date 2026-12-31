@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex};
 use tiny_http::{Header, Request, Response};
 
 pub struct State {
+    pub malformed_jira: bool,
+    pub fail_space_page: bool,
     pub renewed: bool,
     pub sample: String,
     pub downloads: usize,
@@ -26,6 +28,8 @@ pub struct State {
 pub type Shared = Arc<Mutex<State>>;
 pub fn new() -> Shared {
     Arc::new(Mutex::new(State {
+        malformed_jira: false,
+        fail_space_page: false,
         renewed: false,
         sample: String::new(),
         downloads: 0,
@@ -80,6 +84,29 @@ pub fn handle(mut r: Request, state: &Shared) {
     let body = || serde_json::from_slice::<Value>(&raw).unwrap();
     let mut status = 200;
     let v = match (method.as_str(), path) {
+        ("GET", "/jenkins/api/json") if url.contains("jobs") => {
+            json!({"jobs":[{"name":"team","jobs":[{"name":"demo","color":"blue"}]}]})
+        }
+        ("GET", "/github/user/repos") if url.contains("per_page=50") => {
+            json!([{"full_name":"org/demo","default_branch":"release/v1"}])
+        }
+        ("GET", "/sonar/api/components/search") => {
+            json!({"components":[{"key":"org:demo","name":"Demo","qualifier":"TRK"}]})
+        }
+        ("GET", "/confluence/rest/api/space") if url.contains("limit=50") => {
+            if url.contains("start=0") {
+                json!({"results":[{"key":"OTHER","name":"Other"}],"_links":{"next":"https://invalid.example/"}})
+            } else {
+                assert!(url.contains("start=1"));
+                if s.fail_space_page {
+                    return r.respond(Response::empty(429)).unwrap();
+                }
+                json!({"results":[{"key":"DOC","name":"Demo"}]})
+            }
+        }
+        ("GET", "/jira/rest/api/2/project") if s.malformed_jira => {
+            json!([{"name":"Demo","key":null}])
+        }
         ("GET", "/jira/rest/api/2/project") => {
             json!([{"id":"100","key":"ABC","name":"Demo","self":"private-host"}])
         }

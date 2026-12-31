@@ -288,6 +288,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => (),
     }
     match profile::select(&args)? {
+        [cmd, sub, key] if cmd == "project" && sub == "discover" => {
+            return Ok(project::discover(key, &config::SERVICES).await?);
+        }
         [cmd, rest @ ..] if cmd == "project" => return Ok(project::manage(rest)?),
         [] => (),
         [cmd, rest @ ..] if cmd == "audit" => return Ok(audit::run(rest)?),

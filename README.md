@@ -138,6 +138,24 @@ Para paginar, pasa `next_start` como `start` en la misma consulta. Abre las pág
 
 El diagnóstico por alias requiere al menos una fuente de CI o SonarQube. Combina el alias con `lookup_jira: true` para buscar una clave inequívoca del proyecto Jira asociado. Con `jira_draft` se puede omitir la clave de proyecto del borrador. Una clave distinta se rechaza y la creación sigue requiriendo aprobación local. Para indicar recursos individuales, omite el alias.
 
+### Descubrir recursos desde la terminal
+
+Desde v0.14.0, al terminar `setup` puedes escribir un alias nuevo en `Discover project` o pulsar Enter para omitir el paso. Solo se consultan los servicios verificados en esa sesión. Si falla alguna verificación, puedes guardar un alias con los servicios que sí respondieron. En ese caso `setup` termina con error para avisar de la configuración incompleta. Si ya tienes las credenciales en AMK, puedes repetir el descubrimiento directamente para todos los servicios configurados en el perfil.
+
+```sh
+agent-devops-kit project discover demo
+agent-devops-kit project show demo
+agent-devops-kit --profile desarrollo project discover demo
+```
+
+El asistente muestra primero las coincidencias por nombre o identificador, sin distinguir mayúsculas. Por ejemplo, `demo` puede sugerir el job `team/demo`, el repositorio `org/demo` y el proyecto SonarQube `org:demo`. En Jira y Confluence se muestra también el nombre para reconocer claves distintas del alias.
+
+- Pulsa Enter para aceptar una coincidencia exacta única entre los resultados consultados. Si hay varias o ninguna, Enter omite ese servicio. Puedes escribir un número, `skip`, `next` o `back` para elegir, omitir o recorrer los resultados de ocho en ocho.
+- Si GitHub devuelve una rama predeterminada válida, puedes usarla para Actions y SonarQube u omitirla. Jenkins conserva la ruta del job.
+- Revisa la selección y escribe `y` para crear el alias local. Cancelar conserva las credenciales que ya guardó `setup`. El descubrimiento nunca reemplaza un alias existente. Usa `project set` para sustituirlo.
+
+Las consultas son de lectura y respetan los permisos de la cuenta. Cada respuesta admite hasta 512 KiB. Se consultan hasta tres páginas de 50 elementos para GitHub, Confluence y SonarQube, una lista de proyectos de Jira y hasta cuatro niveles de Jenkins. Si una página falla o tiene un formato inesperado, se descartan los resultados de ese servicio y puedes continuar con los demás. Si no seleccionas ningún recurso, el catálogo queda intacto. Para recursos fuera de esos límites usa `project set`.
+
 ## Permisos de escritura por perfil
 
 **Cambio en 0.3.0.** Todos los perfiles sin política explícita, incluido `default` después de actualizar, empiezan en solo lectura. Para recuperar las propuestas con revisión humana en el perfil original, ejecutar `agent-devops-kit --profile default policy set approval` con el binario actualizado.

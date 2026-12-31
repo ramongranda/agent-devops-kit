@@ -1,9 +1,11 @@
 //! Local resource aliases, independent of credentials and write policies.
+mod discovery;
 use crate::{
     config::{Connection, Result},
     profile,
     read::segment,
 };
+pub(crate) use discovery::discover;
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -13,7 +15,7 @@ use std::{
     path::Path,
 };
 
-const USAGE: &str = "project list | show NAME | remove NAME | set NAME [--github OWNER/REPO] [--branch BRANCH] [--jenkins JOB] [--jira KEY] [--confluence SPACE] [--sonar KEY]";
+const USAGE: &str = "project discover NAME | list | show NAME | remove NAME | set NAME [--github OWNER/REPO] [--branch BRANCH] [--jenkins JOB] [--jira KEY] [--confluence SPACE] [--sonar KEY]";
 const INVALID: &str = "invalid project mapping";
 const IO: &str = "project configuration unavailable";
 type Catalog = BTreeMap<String, Mapping>;
@@ -143,6 +145,14 @@ pub(crate) fn load(key: &str) -> Result<Mapping> {
         .ok_or("unknown project in this profile")
 }
 fn change(dir: &Path, key: &str, mapping: Option<Mapping>) -> Result<()> {
+    update_catalog(dir, key, mapping, false)
+}
+fn update_catalog(
+    dir: &Path,
+    key: &str,
+    mapping: Option<Mapping>,
+    create_only: bool,
+) -> Result<()> {
     name(key)?;
     fs::create_dir_all(dir).map_err(|_| IO)?;
     let guard = fs::File::options()
@@ -154,6 +164,9 @@ fn change(dir: &Path, key: &str, mapping: Option<Mapping>) -> Result<()> {
         .map_err(|_| IO)?;
     fs2::FileExt::try_lock_exclusive(&guard).map_err(|_| "project configuration busy")?;
     let mut catalog = read(dir)?;
+    if create_only && catalog.contains_key(key) {
+        return Err("project already exists");
+    }
     match mapping {
         Some(value) => {
             catalog.insert(key.into(), value);

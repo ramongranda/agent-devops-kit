@@ -54,6 +54,40 @@ fn setup(server: &str, first: bool) {
         let output = p.expect(format!("{service}: verified")).unwrap();
         assert!(!String::from_utf8_lossy(output.before()).contains("fixture-"))
     }
+    p.expect("Discover project").unwrap();
+    p.send_line(if first { "demo" } else { "" }).unwrap();
+    if first {
+        for resource in [
+            "team/demo",
+            "ABC",
+            "DOC",
+            "org/demo",
+            "org:demo",
+            "release/v1",
+        ] {
+            p.expect(resource).unwrap();
+            p.expect("Enter=").unwrap();
+            p.send_line("").unwrap();
+        }
+        p.expect("Save project demo?").unwrap();
+        p.send_line("y").unwrap();
+        p.expect("Saved demo").unwrap();
+        let data = Command::new(BIN)
+            .args(["project", "show", "demo"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&data.stdout).unwrap(),
+            json!({"jenkins":"team/demo","jira":"ABC","confluence":"DOC","github":"org/demo","sonar":"org:demo","branch":"release/v1"})
+        );
+        assert!(
+            Command::new(BIN)
+                .args(["project", "remove", "demo"])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
     p.expect(Eof).unwrap();
 }
 
@@ -177,14 +211,44 @@ fn desktop() {
     for service in SERVICES {
         denied.expect("Enter=reuse").unwrap();
         denied
-            .send_line(if service == "sonar" { "" } else { "skip" })
+            .send_line(if matches!(service, "jira" | "sonar") {
+                ""
+            } else {
+                "skip"
+            })
             .unwrap()
     }
     assert!(
         !String::from_utf8_lossy(denied.expect("access denied").unwrap().before())
             .contains("API token")
     );
+    // Only the verified Jira account participates, even though setup still fails.
+    denied.expect("Discover project").unwrap();
+    denied.send_line("demo").unwrap();
+    denied.expect("jira [number, skip, Enter=1]").unwrap();
+    denied.send_line("").unwrap();
+    denied.expect("Save project demo?").unwrap();
+    denied.send_line("y").unwrap();
+    denied.expect("Saved demo").unwrap();
+    denied
+        .expect("some services could not be verified")
+        .unwrap();
     denied.expect(Eof).unwrap();
+    let shown = Command::new(BIN)
+        .args(["project", "show", "demo"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&shown.stdout).unwrap(),
+        json!({"jira":"ABC"})
+    );
+    assert!(
+        Command::new(BIN)
+            .args(["project", "remove", "demo"])
+            .status()
+            .unwrap()
+            .success()
+    );
     state.lock().unwrap().denied = false;
     state.lock().unwrap().renewed = true;
     let mut renew = terminal(&["renew", "jira"]);
@@ -536,7 +600,47 @@ fn profiles(original: &mut Mcp, state: &api::Shared, server: &str) {
             p.send_line("n").unwrap()
         }
     }
+    p.expect("Discover project").unwrap();
+    p.send_line("").unwrap();
     p.expect(Eof).unwrap();
+    let mut cancel = terminal(&["--profile", "dev", "project", "discover", "demo"]);
+    for key in ["ABC", "DOC"] {
+        cancel.expect(key).unwrap();
+        cancel.expect("Enter=").unwrap();
+        cancel.send_line("").unwrap();
+    }
+    cancel.expect("Save project demo?").unwrap();
+    cancel.send_line("").unwrap();
+    cancel.expect("Cancelled").unwrap();
+    cancel.expect(Eof).unwrap();
+    assert!(!dev.join("projects.json").exists());
+    // A failed second page must not expose a partial list from the first.
+    state.lock().unwrap().malformed_jira = true;
+    state.lock().unwrap().fail_space_page = true;
+    let mut broken = terminal(&["--profile", "dev", "project", "discover", "demo"]);
+    broken.expect("jira – invalid discovery response").unwrap();
+    broken.expect("confluence – 429 rate limited").unwrap();
+    broken.expect("no resources selected").unwrap();
+    broken.expect(Eof).unwrap();
+    assert!(!dev.join("projects.json").exists());
+    state.lock().unwrap().fail_space_page = false;
+    let mut partial = terminal(&["--profile", "dev", "project", "discover", "demo"]);
+    partial.expect("jira – invalid discovery response").unwrap();
+    partial
+        .expect("confluence [number, skip, Enter=1]")
+        .unwrap();
+    partial.send_line("").unwrap();
+    partial.expect("Save project demo?").unwrap();
+    partial.send_line("y").unwrap();
+    partial.expect("Saved demo").unwrap();
+    partial.expect(Eof).unwrap();
+    let shown = cli(&["--profile", "dev", "project", "show", "demo"], true);
+    assert_eq!(
+        serde_json::from_str::<Value>(&shown).unwrap(),
+        json!({"confluence":"DOC"})
+    );
+    cli(&["--profile", "dev", "project", "remove", "demo"], true);
+    state.lock().unwrap().malformed_jira = false;
     assert!(cli(&["profile", "list"], true).contains("* default"));
     cli(&["profile", "use", "dev"], true);
     let report = cli(&["doctor", "jira", "--json"], true);

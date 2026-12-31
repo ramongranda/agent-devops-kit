@@ -226,14 +226,25 @@ pub async fn setup(renew: Option<&str>) -> Result<()> {
         return crate::audit::cli("renew", service, enroll(service, true).await).map(drop);
     }
     let mut failed = false;
+    let mut verified = Vec::new();
     for service in SERVICES {
         let result = enroll(service, false).await;
+        if matches!(result, Ok(true)) {
+            verified.push(service);
+        }
         if matches!(result, Ok(false)) {
             continue;
         }
         if let Err(e) = crate::audit::cli("setup", service, result) {
             eprintln!("{service}: {e}");
             failed = true;
+        }
+    }
+    drop(lock);
+    if !verified.is_empty() {
+        let alias = ask("Discover project [alias or Enter=skip]")?;
+        if !alias.is_empty() {
+            crate::project::discover(&alias, &verified).await?;
         }
     }
     if failed {
