@@ -18,6 +18,7 @@ mod project;
 mod publish;
 mod read;
 mod revision;
+mod sensitive;
 mod sonar;
 mod update;
 use rmcp::{

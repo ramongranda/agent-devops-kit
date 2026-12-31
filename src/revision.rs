@@ -4,14 +4,15 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::LazyLock};
 
+pub(crate) fn is_sha(s: &str) -> bool {
+    matches!(s.len(), 40 | 64)
+        && s.bytes().all(|b| b.is_ascii_hexdigit())
+        && !s.bytes().all(|b| b == b'0')
+}
+
 fn sha(v: &Value, token: &str) -> Option<String> {
     v.as_str()
-        .filter(|s| {
-            matches!(s.len(), 40 | 64)
-                && s.bytes().all(|b| b.is_ascii_hexdigit())
-                && !s.contains(token)
-                && !s.bytes().all(|b| b == b'0')
-        })
+        .filter(|s| is_sha(s) && !s.contains(token))
         .map(str::to_ascii_lowercase)
 }
 

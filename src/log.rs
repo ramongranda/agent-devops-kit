@@ -42,11 +42,6 @@ pub struct Filter {
 }
 
 static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").unwrap());
-pub(crate) static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-    r"(?i)authorization|bearer\s+|basic\s+[a-z0-9+/]{8}|password|passwd|secret|token|api[_-]?key|cookie|private key|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|https?://[^/\s]+@|[a-z0-9_+/=-]{40,}"
-).unwrap()
-});
 
 enum Omission {
     Sensitive,
@@ -58,7 +53,7 @@ fn clean(line: &str, token: &str) -> (String, Option<Omission>) {
     }
     let stripped = ANSI.replace_all(line, "");
     let plain: String = stripped.chars().filter(|c| !c.is_control()).collect();
-    if plain.contains(token) || SENSITIVE.is_match(&plain) {
+    if plain.contains(token) || crate::sensitive::contains(&plain) {
         return ("[redacted]".into(), Some(Omission::Sensitive));
     }
     (plain, None)
@@ -267,6 +262,53 @@ mod tests {
             context: true,
         }
     }
+    #[test]
+    fn preserves_ci_diagnostics_without_exposing_credentials() {
+        let sha = "0123456789abcdef".repeat(4);
+        let path = "/home/runner/work/agent-devops-kit/agent-devops-kit/src/main.rs";
+        let message = format!(
+            "SyntaxError: unexpected token '}}' in {path} at commit {}",
+            &sha[..40]
+        );
+        let text = format!(
+            "Authorization: Bearer hidden\n{message}\nERROR password=x at {path}\n{message}\nERROR GITHUB_SHA={sha}"
+        );
+        for actions in [false, true] {
+            let result = search().summary(&text, "fixture", actions);
+            assert_eq!(result["redacted_lines"], 2);
+            assert_eq!(
+                result["groups"][0],
+                json!({"line":2,"text":message,"before":"[redacted]","after":"[redacted]","count":2})
+            );
+            assert_eq!(
+                result["groups"][1]["text"],
+                format!("ERROR GITHUB_SHA={sha}")
+            );
+        }
+        assert_eq!(clean(&message, &sha[..40]).0, "[redacted]");
+        for line in [
+            format!("ERROR {sha}"),
+            format!("ERROR opaque={sha}"),
+            format!("ERROR token={sha}"),
+            format!("ERROR /home/runner/{}", "Z".repeat(40)),
+            format!("ERROR commit {sha} {}", "X".repeat(48)),
+            "ERROR unexpected token '}' xoxb-example".into(),
+            "ERROR unexpected token '}' eyJabc.abc.def".into(),
+            format!("ERROR {path} {}", "Z".repeat(40)),
+            format!("ERROR commit {sha} ghp_example"),
+            format!("ERROR key={sha}"),
+            format!("ERROR {sha} password=x"),
+            "ERROR unexpected token=bad".into(),
+            "ERROR unexpected token: } ACCESS_TOKEN=hidden".into(),
+            "ERROR unexpected token '}' bearer hidden".into(),
+            "ERROR to\x1b[31mken=bad".into(),
+            "ERROR https://user:pass@example.org".into(),
+            "ERROR glpat-example".into(),
+        ] {
+            assert_eq!(clean(&line, "fixture").0, "[redacted]");
+        }
+    }
+
     #[test]
     fn filter_before_context() {
         let result = search().summary(

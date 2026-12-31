@@ -1000,10 +1000,11 @@ fn history(m: &mut Mcp, report: &Value) {
     let again = m.call("devops_diagnose", args.clone());
     assert_eq!(again["history"]["jenkins"]["occurrences"], 1);
     assert_eq!(initial, fs::read_to_string(&path).unwrap());
+    let solution = "Fix unexpected token in /home/runner/work/agent-devops-kit/agent-devops-kit/src/main.rs by reverting commit 0123456789abcdef0123456789abcdef01234567";
     for (answer, expected) in [("no", "cancelled"), ("yes", "AMK updated")] {
         let mut p = terminal(&["resolve", id]);
         p.expect("Verified solution").unwrap();
-        p.send_line("Rebuild the generated sources").unwrap();
+        p.send_line(solution).unwrap();
         p.expect("Type yes").unwrap();
         p.send_line(answer).unwrap();
         p.expect(expected).unwrap();
@@ -1023,10 +1024,7 @@ fn history(m: &mut Mcp, report: &Value) {
     );
     args["history"] = json!(true);
     let next = other.call("devops_diagnose", args.clone());
-    assert_eq!(
-        next["history"]["jenkins"]["solution"],
-        "Rebuild the generated sources"
-    );
+    assert_eq!(next["history"]["jenkins"]["solution"], solution);
     assert_eq!(next["history"]["jenkins"]["occurrences"], 2);
     other.close();
     let mut deny = terminal(&["resolve", id]);

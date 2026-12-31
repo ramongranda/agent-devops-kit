@@ -95,7 +95,7 @@ fn safe(text: &str) -> bool {
     !text.trim().is_empty()
         && text.len() <= 480
         && !text.chars().any(char::is_control)
-        && !crate::log::SENSITIVE.is_match(text)
+        && !crate::sensitive::contains(text)
 }
 #[derive(Default)]
 struct Note {
@@ -299,6 +299,13 @@ mod tests {
         assert!(update(tmp.path(), "default", &id, digest("new")).is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), changed);
         assert!(path(tmp.path(), "default", "jenkins-../a").is_err());
+        assert!(safe(
+            "Revert commit 0123456789abcdef0123456789abcdef01234567"
+        ));
+        assert!(safe(
+            "Fix unexpected token in /home/runner/work/agent-devops-kit/agent-devops-kit/src/main.rs"
+        ));
+        assert!(!safe("Fix unexpected token in config with token=bad"));
         assert!(!safe("password=bad"));
         assert!(!safe("first\nsecond"));
     }
