@@ -14,8 +14,9 @@ Agent es una familia de proyectos para agentes de desarrollo. Elige los componen
 | [SkyVektor](https://github.com/ramongranda/skyvektor) | Prueba flujos de escritorio en un simulador y compara ejecuciones. |
 | [Agent Memory Studio](https://github.com/ramongranda/agent-memory-studio) | Consulta la actividad de Agent en la web, Windows, Linux y macOS. Vincula Android o iOS para recibir informes en directo y responder a solicitudes concretas. |
 | [Agent DevOps Kit](https://github.com/ramongranda/agent-devops-kit) **(este repositorio)** | Conecta agentes con Jenkins, Jira, Confluence, GitHub Actions y SonarQube mediante MCP. |
+| [Agent Model Router](https://github.com/ramongranda/agent-model-router) | Enrutador local zero-config en Rust con autodescubrimiento y evaluación de 16 tipos de tareas entre todos los proveedores conectados. |
 
-DevOps Kit reutiliza [AMK Vault](https://github.com/ramongranda/agent-memory-kit/tree/050852511194423f992acbfae74f4a9fa514ee0a/crates/amk-vault) para las credenciales y puede guardar copias Markdown en el almacén de AMK. Studio y SkyVektor se instalan por separado.
+DevOps Kit reutiliza [AMK Vault](https://github.com/ramongranda/agent-memory-kit/tree/main/crates/amk-vault) para las credenciales y puede guardar copias Markdown en el almacén de AMK. Studio, SkyVektor y Model Router se instalan por separado.
 
 ## Instalación
 

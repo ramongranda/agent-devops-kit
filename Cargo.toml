@@ -9,7 +9,7 @@ serde_json="1"
 serde={version="1", features=["derive"]}
 tokio={version="1",features=["full"]}
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "stream", "multipart"] }
-amk-vault = {git="https://github.com/ramongranda/agent-memory-kit", rev="050852511194423f992acbfae74f4a9fa514ee0a"}
+amk-vault = {git="https://github.com/ramongranda/agent-memory-kit", rev="3c2091fdbd6c137814af8b474fdb94d3e8161643"}
 dirs = "6"
 tempfile = "3"
 fs2 = "0.4"
